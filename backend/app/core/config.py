@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     rate_limit_trust_proxy_headers: bool = False
     scan_lease_minutes: int = 15
 
+    market_hub_url: str | None = None
+    market_hub_timeout_seconds: float = 5.0
+
     fred_api_key: str | None = None
     sofr_series_id: str = "SOFR"
     effr_series_id: str = "EFFR"

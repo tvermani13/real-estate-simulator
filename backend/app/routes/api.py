@@ -9,6 +9,7 @@ from app.core.auth import CurrentPrincipal
 from app.core.config import settings
 from app.core.database import database_readiness
 from app.engine.fred import fetch_latest_observation
+from app.engine.market_hub import fetch_macro_from_market_hub
 
 from app.engine.monte_carlo import margin_call_probability
 from app.engine.sbloc_cashflow import compute_sbloc_cashflow, stress_test_rates
@@ -55,8 +56,39 @@ def _fallback_macro() -> dict:
 async def macro(_principal: CurrentPrincipal) -> dict:
     """
     Macro indicators used in the UI banner.
-    If FRED_API_KEY isn't set, returns reasonable placeholders.
+    Tries Market Hub first when MARKET_HUB_URL is configured (keyless NY Fed + U.S. Treasury),
+    then falls back to FRED (if FRED_API_KEY is set), and finally to placeholders.
     """
+    if settings.market_hub_url:
+        try:
+            hub = await fetch_macro_from_market_hub(
+                base_url=settings.market_hub_url,
+                sofr_series_id=settings.sofr_series_id,
+                effr_series_id=settings.effr_series_id,
+                timeout_seconds=settings.market_hub_timeout_seconds,
+            )
+            payload: dict = {
+                "sofr": {
+                    "series_id": hub.sofr_series_id,
+                    "date": hub.sofr_date,
+                    "value": hub.sofr_value,
+                },
+                "effr": {
+                    "series_id": hub.effr_series_id,
+                    "date": hub.effr_date,
+                    "value": hub.effr_value,
+                },
+                "source": "market-hub",
+            }
+            if hub.treasury_nominal:
+                payload["treasury_curve"] = {
+                    "as_of_date": hub.treasury_as_of_date,
+                    "nominal": hub.treasury_nominal,
+                }
+            return payload
+        except Exception:
+            logger.exception("Market Hub macro fetch failed; trying FRED or fallback")
+
     if not settings.fred_api_key:
         return _fallback_macro()
 
