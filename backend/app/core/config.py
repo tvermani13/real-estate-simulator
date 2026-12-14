@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     market_hub_url: str | None = None
     market_hub_timeout_seconds: float = 5.0
 
+    smart_vault_url: str | None = None
+    smart_vault_api_token: str | None = None
+    smart_vault_timeout_seconds: float = 10.0
+
     fred_api_key: str | None = None
     sofr_series_id: str = "SOFR"
     effr_series_id: str = "EFFR"
