@@ -18,7 +18,7 @@ from mcp.client.streamable_http import streamable_http_client
 from app.core.config import settings
 from app.core.database import connection
 from app.main import app
-from app.mcp.authorization import Registration
+from app.mcp.authorization import BUDGET, MARKET, Registration
 from app.mcp.server import HOST, configure_logging
 from app.routes.product_models import SearchCriteria
 from app.services.mcp_consent import create_issuer
@@ -63,6 +63,25 @@ def copy_examples(memory):
                                db.execute(f"SELECT {fields} FROM {table}"))
     memory.commit()
     memory.execute("PRAGMA query_only=ON")
+
+
+async def check_incremental_consent(endpoint, token):
+    # The proxy may rewrite a challenge header without rewriting the MCP result body.
+    async with httpx.AsyncClient(trust_env=False) as client:
+        discovery = await require_challenge(client, endpoint)
+        response = await client.post(endpoint, json={
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "hearthline_get_status", "arguments": {}},
+        }, headers={"Accept": "application/json, text/event-stream", "Authorization": "Bearer " + token})
+        result = response.json()["result"]
+        if not result.get("isError") or result.get("structuredContent") or token in response.text:
+            raise RuntimeError("Market-only token disclosed profile details")
+        challenge, = result["_meta"]["mcp/www_authenticate"]
+        if f'resource_metadata="{discovery}"' not in challenge:
+            raise RuntimeError("Tool challenge and proxy discovery URLs differ")
+        if ('error="insufficient_scope"' not in challenge or 'error_description="' not in challenge
+                or f'scope="{BUDGET} {MARKET}"' not in challenge):
+            raise RuntimeError("Missing incremental consent guidance")
 
 
 async def check_reads(endpoint, token, budget, search, other):
@@ -166,7 +185,11 @@ async def exercise(binary):
         async with local_proxy(binary, f"url={upstream},unix-socket={path}", listen) as advertised:
             if advertised != endpoint:
                 raise RuntimeError("Unexpected proxy address")
+            limited = await consent_and_rotate(registration, cookies=cookies, upstream=upstream, scopes={MARKET})
+            await check_incremental_consent(endpoint, limited)
             token = await consent_and_rotate(registration, cookies=cookies, upstream=upstream)
+            async with httpx.AsyncClient(trust_env=False) as client:
+                await require_challenge(client, endpoint, limited)
             await check_reads(endpoint, token, budget, search, other)
             if before != memory.serialize():
                 raise RuntimeError("Read-only fixtures changed")

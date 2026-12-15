@@ -150,7 +150,7 @@ async def require_challenge(client, endpoint, token=None):
     return match[1]
 
 
-async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None) -> str:
+async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None, scopes=SCOPES) -> str:
     """Follow the pre-registered public client flow without printing codes, redirects or tokens."""
     verifier = secrets.token_urlsafe(48)
     state = secrets.token_urlsafe(24)
@@ -178,7 +178,7 @@ async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None) 
         common = {"client_id": reg.client_id, "resource": reg.resource}
         params = {
             **common, "response_type": "code", "redirect_uri": reg.redirect_uri, "state": state,
-            "scope": " ".join(sorted(SCOPES)), "code_challenge_method": "S256", "code_challenge": s256(verifier),
+            "scope": " ".join(sorted(scopes)), "code_challenge_method": "S256", "code_challenge": s256(verifier),
         }
         if upstream:
             wrong = await browser.get("/authorize", params={**params, "resource": upstream})

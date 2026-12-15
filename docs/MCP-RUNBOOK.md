@@ -21,8 +21,12 @@ or account database are required.
 
 The test pins the expected proxy URL before discovery. The challenge must link to
 metadata on that proxy, and the resource must match the full proxy path. Consent,
-code exchange and refresh must all reject the nominal backend URL. A separate
-cookie-free client calls six tools, compares the budget to the web result, checks
+code exchange and refresh must all reject the nominal backend URL. With only market
+permission, the status tool must refuse profile details. Its JSON challenge must
+point at the same discovery URL as the proxy's HTTP challenge, describe the error
+and request the market and affordability scopes. Reconnecting with expanded
+permissions must invalidate the earlier token. A separate cookie-free client calls
+six tools, compares the budget to the web result, checks
 profile origins, tries the other account's search and verifies HTTP 401 after
 disconnect. See [the test](../scripts/smoke_scoped_tunnel.py).
 

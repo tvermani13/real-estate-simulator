@@ -71,11 +71,16 @@ def bearer(request: Request) -> str:
 def challenge(authority: GrantAuthority, *, scopes=(), invalid=False) -> str:
     resource = urlsplit(authority.registration.resource)
     metadata = f"{resource.scheme}://{resource.netloc}/.well-known/oauth-protected-resource"
+    # The proxy rewrites HTTP headers, but MCP tool challenges travel inside JSON.
+    # Derive their discovery path only from the exact pre-registered audience.
+    if resource.path != "/mcp":
+        metadata += resource.path
     value = f'Bearer resource_metadata="{metadata}"'
     if scopes:
         value += f', error="insufficient_scope", scope="{" ".join(sorted(scopes))}"'
+        value += ', error_description="Approve the required Hearthline permissions to continue."'
     elif invalid:
-        value += ', error="invalid_token"'
+        value += ', error="invalid_token", error_description="Reconnect Hearthline to continue."'
     return value
 
 

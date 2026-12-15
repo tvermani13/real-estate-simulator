@@ -71,7 +71,9 @@ and code exchange. These checks do not authorize connecting a live household.
 The profile's saved input details distinguish the last recorded edit from the source measurement
 date. A partial import preserves dates for untouched fields. Manual overrides clear upstream
 dates on those fields. A missing, unzoned, malformed or future source time cannot establish
-freshness. Missing dates on older rows remain unknown. The offline status projection reports
+freshness. The snapshot summary, sync response, saved profile and field review
+apply the same rule. A legacy source date after the recorded sync time is hidden
+even if that date has since passed. Missing dates on older rows remain unknown. The offline status projection reports
 the oldest verified source time across synced primary inputs only when all of them have one.
 It reports no source time for an unconfirmed or manual-only profile. Snapshot timestamps say
 nothing about whether the upstream connection is still active.
@@ -130,7 +132,10 @@ later than its recording cannot establish freshness.
 The issuer advertises issuer identification, and both approval and denial callbacks
 return the exact issuer. The local client checks it before exchange. Tool-level
 insufficient-scope errors carry a resource metadata challenge with just the required
-permissions. See [OpenAI authentication guidance](https://developers.openai.com/plugins/build/auth).
+permissions. The proxy rewrites the HTTP challenge but leaves the JSON tool
+challenge unchanged. Both must lead to the same discovery metadata. The server
+uses the registered resource path and fixed error descriptions in the tool
+response. See [OpenAI authentication guidance](https://developers.openai.com/plugins/build/auth).
 Use the actual private plugin's registered callback for a future hosted run.
 
 ## Scoped protocol rehearsal

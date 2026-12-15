@@ -101,11 +101,15 @@ class OAuthTests(unittest.TestCase):
         tokens = self.issue()
         access = tokens["access_token"]
         self.assertEqual(self.call(access, **{"X-Platform-Context": "invalid"}).status_code, 401)
-        self.assertEqual(self.call(tokens["refresh_token"]).status_code, 401)
+        invalid = self.call(tokens["refresh_token"])
+        self.assertEqual(invalid.status_code, 401)
+        self.assertIn('error="invalid_token"', invalid.headers["www-authenticate"])
+        self.assertIn('error_description="Reconnect Hearthline to continue."', invalid.headers["www-authenticate"])
         denied = self.call(access, "hearthline_preview_scan").json()["result"]
         self.assertTrue(denied["isError"])
         challenge, = denied["_meta"]["mcp/www_authenticate"]
         self.assertIn('error="insufficient_scope"', challenge)
+        self.assertIn('error_description="Approve the required Hearthline permissions to continue."', challenge)
         self.assertIn(f'scope="{BUDGET} {SCAN}"', challenge)
         self.assertIn(f'resource_metadata="{ORIGIN}/.well-known/oauth-protected-resource"', challenge)
         self.assertNotIn(access, challenge)
