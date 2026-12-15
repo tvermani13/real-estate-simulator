@@ -9,6 +9,9 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
+from app.core.database import connection, json_dumps
+from app.core.scope import Scope
+from app.services.profile_provenance import read_profile
 
 
 class SmartVaultSnapshotSyncTests(unittest.TestCase):
@@ -34,6 +37,7 @@ class SmartVaultSnapshotSyncTests(unittest.TestCase):
             json={"name": "Owner", "email": "owner@example.com", "password": "ownerpassword123"},
         )
         self.assertEqual(resp.status_code, 201, resp.text)
+        self.scope = Scope.legacy(resp.json()["user"]["id"])
 
     def tearDown(self) -> None:
         self.client_context.__exit__(None, None, None)
@@ -99,3 +103,55 @@ class SmartVaultSnapshotSyncTests(unittest.TestCase):
         settings.smart_vault_url = None
         res = self.client.post("/api/profile/sync-smart-vault", json={})
         self.assertEqual(res.status_code, 503)
+
+    def test_registration_and_legacy_rows_need_explicit_confirmation(self) -> None:
+        endpoint = "/api/profile/provenance"
+        result = self.client.get(endpoint)
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        self.assertEqual(result.json()["fields"]["liquid_cash"]["source"], "example")
+        profile = self.client.get("/api/profile").json()
+        self.client.put("/api/profile", json=profile)
+        self.assertIsNone(read_profile(self.scope).for_analysis())
+        with connection() as db:
+            db.execute("UPDATE financial_profiles SET profile_json = ?", (json_dumps(profile),))
+        self.assertEqual(self.client.get(endpoint).json()["fields"]["liquid_cash"]["source"], "missing")
+        self.client.put("/api/profile?confirm_inputs=true", json={"liquid_cash": 100})
+        self.assertIsNone(read_profile(self.scope).for_analysis())
+        self.assertEqual(self.client.get(endpoint).json()["fields"]["liquid_cash"]["source"], "manual")
+        self.client.put("/api/profile?confirm_inputs=true", json=profile)
+        self.assertIsNotNone(read_profile(self.scope).for_analysis())
+        self.assertEqual(self.client.get(endpoint).json()["unconfirmed"], [])
+
+    def test_caller_cannot_forge_origins_or_snapshot(self) -> None:
+        forged = {"snapshot_id": "forged", "contract_version": "v1", "synced_at": "x", "as_of": "x"}
+        body = {"_provenance_v1": {"liquid_cash": {"source": "synced"}}, "smart_vault_snapshot": forged}
+        self.assertIsNone(self.client.put("/api/profile", json=body).json()["smart_vault_snapshot"])
+        self.assertIsNone(read_profile(self.scope).for_analysis())
+        self.assertEqual(read_profile(self.scope).origins["liquid_cash"].source, "example")
+
+    def test_sync_and_override_origins_survive_partial_saves_and_gaps(self) -> None:
+        def sync(totals, unknown=(), preserve=True):
+            snap = {"snapshotId": "demo", "totals": totals, "unknownFields": list(unknown)}
+            with patch("app.routes.product.fetch_financial_snapshot", new=AsyncMock(return_value=snap)):
+                res = self.client.post("/api/profile/sync-smart-vault", json={"preserve_overrides": preserve})
+                self.assertEqual(res.status_code, 200)
+            return read_profile(self.scope)
+
+        record = sync({"liquidCash": 500, "monthlyTakeHomeIncome": 900})
+        self.assertEqual(record.origins["liquid_cash"].source, "synced")
+        self.assertIsNone(record.for_analysis())
+        self.client.put("/api/profile", json={"liquid_cash": 555})
+        record = sync({"monthlyTakeHomeIncome": 1000}, ["monthlyTakeHomeIncome"])
+        self.assertEqual(record.origins["liquid_cash"].source, "override")
+        self.assertEqual(record.origins["monthly_take_home_income"].source, "missing")
+        self.assertEqual(record.profile.monthly_take_home_income, 900)
+        self.assertEqual(sync({"liquidCash": 600}).profile.liquid_cash, 555)
+        self.assertEqual(sync({"liquidCash": 600}, preserve=False).origins["liquid_cash"].source, "synced")
+
+    def test_unsupported_currency_and_malformed_totals_leave_profile_unchanged(self) -> None:
+        before = read_profile(self.scope)
+        for patch_data in ({"currency": "EUR"}, {"totals": {"liquidCash": "bad"}}):
+            snap = {"snapshotId": "demo", **patch_data}
+            with patch("app.routes.product.fetch_financial_snapshot", new=AsyncMock(return_value=snap)):
+                self.assertEqual(self.client.post("/api/profile/sync-smart-vault", json={}).status_code, 502)
+            self.assertEqual(read_profile(self.scope), before)

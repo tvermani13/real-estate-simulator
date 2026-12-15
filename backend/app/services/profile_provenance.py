@@ -1,0 +1,144 @@
+"""Persist trusted field origins inside the existing owner-scoped profile JSON."""
+
+import sqlite3
+from dataclasses import dataclass
+from typing import Literal
+from uuid import uuid4
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+
+from app.core.auth import isoformat, utc_now
+from app.core.database import connection, json_dumps, json_loads
+from app.core.scope import Scope
+from app.engine.smart_vault import BALANCE_FIELD_MAP, CASHFLOW_FIELD_MAP, apply_snapshot_to_profile
+from app.routes.product_models import FinancialProfile
+
+FIELDS = frozenset(FinancialProfile.model_fields) - {"smart_vault_snapshot"}
+PRIMARY_INPUTS = frozenset({
+    "annual_gross_income", "monthly_take_home_income", "monthly_debt_payments",
+    "monthly_living_expenses", "liquid_cash", "reserve_months", "risk_tolerance",
+    "primary_down_payment_pct", "mortgage_rate", "mortgage_term_years",
+    "property_tax_rate", "home_insurance_rate", "closing_cost_rate", "primary_hoa_monthly",
+})
+KEY = "_provenance_v1"
+
+
+class Origin(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source: Literal["example", "missing", "manual", "synced", "override"]
+    at: AwareDatetime | None = None
+
+
+@dataclass(frozen=True)
+class ProfileRecord:
+    profile: FinancialProfile
+    origins: dict[str, Origin]
+    saved: bool
+
+    @property
+    def unconfirmed(self) -> list[str]:
+        return sorted(k for k in PRIMARY_INPUTS if self.origins[k].source in {"missing", "example"})
+
+    def for_analysis(self) -> FinancialProfile | None:
+        return self.profile if self.saved and not self.unconfirmed else None
+
+
+def _read(db: sqlite3.Connection, scope: Scope) -> ProfileRecord:
+    where, params = scope.match()
+    row = db.execute(f"SELECT profile_json FROM financial_profiles WHERE {where}", params).fetchone()
+    data = json_loads(row["profile_json"]) if row else {}
+    raw = data.pop(KEY, {})
+    origins = {k: Origin(source="missing") for k in FIELDS}
+    # Pre-existing rows and supplied snapshot metadata alone cannot establish provenance.
+    if isinstance(raw, dict):
+        for key in FIELDS.intersection(data, raw):
+            try:
+                origin = Origin.model_validate(raw[key])
+            except ValidationError:
+                continue
+            if origin.at is not None or origin.source == "example":
+                origins[key] = origin
+    return ProfileRecord(FinancialProfile.model_validate(data), origins, row is not None)
+
+
+def read_profile(scope: Scope) -> ProfileRecord:
+    with connection() as db:
+        return _read(db, scope)
+
+
+def _write(db: sqlite3.Connection, scope: Scope, profile: FinancialProfile, origins: dict[str, Origin]) -> None:
+    payload = profile.model_dump(mode="json")
+    payload[KEY] = {k: v.model_dump(mode="json") for k, v in origins.items()}
+    columns = ", ".join(scope.columns())
+    marks = ", ".join("?" for _ in scope.columns())
+    db.execute(
+        f"""
+        INSERT INTO financial_profiles (id, {columns}, profile_json, updated_at) VALUES (?, {marks}, ?, ?)
+        ON CONFLICT({scope.conflict_target()}) DO UPDATE SET
+            profile_json = excluded.profile_json, updated_at = excluded.updated_at
+        """,
+        (scope.user_id or str(uuid4()), *scope.values(), json_dumps(payload), isoformat(utc_now())),
+    )
+
+
+def save_examples(scope: Scope) -> None:
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not _read(db, scope).saved:
+            _write(db, scope, FinancialProfile(), {k: Origin(source="example") for k in FIELDS})
+
+
+def save_manual(scope: Scope, submitted: FinancialProfile, confirm: bool) -> FinancialProfile:
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = _read(db, scope)
+        origins = current.origins.copy()
+        snap = current.profile.smart_vault_snapshot
+        now = utc_now()
+        # A partial PUT must not reset an omitted amount or silently promote a default.
+        changes = submitted.model_dump(include=FIELDS & submitted.model_fields_set)
+        for k, value in changes.items():
+            old = origins[k].source
+            if value != getattr(current.profile, k):
+                source = "override" if old in {"synced", "override"} else "manual"
+                origins[k] = Origin(source=source, at=now)
+            elif confirm and old in {"missing", "example"}:
+                origins[k] = Origin(source="manual", at=now)
+        if snap:
+            snap = snap.model_copy(update={
+                "overridden_fields": sorted(k for k in FIELDS if origins[k].source == "override"),
+            })
+        profile = current.profile.model_copy(update={**changes, "smart_vault_snapshot": snap})
+        _write(db, scope, profile, origins)
+        return profile
+
+
+def save_snapshot(scope: Scope, snapshot: dict, *, preserve_overrides: bool, apply_cashflow: bool):
+    # Re-read after external I/O, then persist values and their origins atomically.
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = _read(db, scope)
+        origins = current.origins.copy()
+        mapped = {**BALANCE_FIELD_MAP, **(CASHFLOW_FIELD_MAP if apply_cashflow else {})}
+        unknown = set(snapshot.get("unknownFields") or [])
+        totals = {k: v for k, v in (snapshot.get("totals") or {}).items() if k not in unknown}
+        if snapshot.get("currency", "USD") != "USD":
+            raise ValueError("Unsupported snapshot currency")
+        profile, updated, kept, missing = apply_snapshot_to_profile(
+            current.profile, {**snapshot, "totals": totals},
+            preserve_overrides=preserve_overrides, apply_cashflow=apply_cashflow,
+        )
+        profile = FinancialProfile.model_validate(profile.model_dump())
+        now = utc_now()
+        for k in mapped.values():
+            if k in updated:
+                origins[k] = Origin(source="synced", at=now)
+            elif origins[k].source == "synced":
+                # A later incomplete snapshot cannot refresh a previously imported value.
+                origins[k] = Origin(source="missing")
+        if profile.smart_vault_snapshot:
+            profile.smart_vault_snapshot.overridden_fields = sorted(
+                k for k in FIELDS if origins[k].source == "override"
+            )
+        _write(db, scope, profile, origins)
+        return profile, updated, kept, missing

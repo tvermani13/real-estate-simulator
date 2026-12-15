@@ -22,7 +22,7 @@ from app.core.config import settings
 from app.core.database import connection, json_dumps, json_loads
 from app.core.scope import Scope
 from app.engine.affordability import calculate_affordability
-from app.engine.smart_vault import apply_snapshot_to_profile, fetch_financial_snapshot
+from app.engine.smart_vault import fetch_financial_snapshot
 from app.routes.product_models import (
     AffordabilityResponse,
     AuthResponse,
@@ -41,6 +41,7 @@ from app.routes.product_models import (
     UserOut,
 )
 from app.services.notifications import send_match_email
+from app.services.profile_provenance import read_profile, save_examples, save_manual, save_snapshot
 from app.services.property_providers import PropertyProviderError, get_property_provider
 from app.services.property_scan import preview_scan
 
@@ -54,27 +55,7 @@ def _user_out(user: dict[str, str]) -> UserOut:
 
 
 def _profile_for(scope: Scope) -> FinancialProfile:
-    where, params = scope.match()
-    with connection() as db:
-        row = db.execute(f"SELECT profile_json FROM financial_profiles WHERE {where}", params).fetchone()
-    return FinancialProfile.model_validate(json_loads(row["profile_json"])) if row else FinancialProfile()
-
-
-def _save_profile(scope: Scope, profile: FinancialProfile) -> None:
-    now = isoformat(utc_now())
-    # A legacy profile keeps its historical id (the account id); a platform one gets its own.
-    profile_id = scope.user_id or str(uuid4())
-    columns = ", ".join(scope.columns())
-    marks = ", ".join("?" for _ in scope.columns())
-    with connection() as db:
-        db.execute(
-            f"""
-            INSERT INTO financial_profiles (id, {columns}, profile_json, updated_at) VALUES (?, {marks}, ?, ?)
-            ON CONFLICT({scope.conflict_target()}) DO UPDATE SET
-                profile_json = excluded.profile_json, updated_at = excluded.updated_at
-            """,
-            (profile_id, *scope.values(), json_dumps(profile.model_dump()), now),
-        )
+    return read_profile(scope).profile
 
 
 def _saved_search_from_row(row: object) -> SavedSearchOut:
@@ -120,7 +101,7 @@ def register(req: RegisterRequest, response: Response) -> AuthResponse:
     if not settings.registration_enabled:
         raise HTTPException(status_code=403, detail="Account registration is disabled")
     user = create_user(req.name, req.email, req.password)
-    _save_profile(Scope.legacy(user["id"]), FinancialProfile())
+    save_examples(Scope.legacy(user["id"]))
     create_session(user["id"], response)
     return AuthResponse(user=_user_out(user))
 
@@ -159,9 +140,21 @@ def get_profile(principal: CurrentPrincipal) -> FinancialProfile:
 
 
 @router.put("/profile", response_model=FinancialProfile)
-def put_profile(profile: FinancialProfile, principal: CurrentPrincipal) -> FinancialProfile:
-    _save_profile(principal.scope, profile)
-    return profile
+def put_profile(
+    profile: FinancialProfile, principal: CurrentPrincipal, confirm_inputs: bool = False,
+) -> FinancialProfile:
+    return save_manual(principal.scope, profile, confirm_inputs)
+
+
+@router.get("/profile/provenance")
+def profile_provenance(principal: CurrentPrincipal, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    record = read_profile(principal.scope)
+    return {
+        "saved": record.saved,
+        "unconfirmed": record.unconfirmed,
+        "fields": record.origins,
+    }
 
 
 @router.get("/profile/smart-vault-status")
@@ -201,20 +194,19 @@ async def sync_smart_vault_profile(
             timeout_seconds=settings.smart_vault_timeout_seconds,
         )
     except Exception as exc:
-        logger.warning("Smart Vault snapshot sync failed: %s", exc)
+        logger.warning("Smart Vault snapshot sync failed")
         raise HTTPException(
             status_code=502,
             detail="Unable to fetch FinancialSnapshot from Smart Vault.",
         ) from exc
 
-    current = _profile_for(principal.scope)
-    updated_profile, updated_fields, preserved_overrides, unknown_fields = apply_snapshot_to_profile(
-        current,
-        snapshot,
-        preserve_overrides=req_body.preserve_overrides,
-        apply_cashflow=req_body.apply_cashflow,
-    )
-    _save_profile(principal.scope, updated_profile)
+    try:
+        updated_profile, updated_fields, preserved_overrides, unknown_fields = save_snapshot(
+            principal.scope, snapshot, preserve_overrides=req_body.preserve_overrides,
+            apply_cashflow=req_body.apply_cashflow,
+        )
+    except (TypeError, ValueError, AttributeError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail="Invalid FinancialSnapshot data.") from exc
     return SmartVaultSyncResponse(
         profile=updated_profile,
         snapshot_id=str(snapshot["snapshotId"]),

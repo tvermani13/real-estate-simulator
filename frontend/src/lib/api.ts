@@ -391,8 +391,13 @@ export const api = {
     apiFetch<{ user: User }>("/api/auth/register", { method: "POST", body: JSON.stringify(body) }),
   logout: () => apiFetch<void>("/api/auth/logout", { method: "POST" }),
   profile: () => apiFetch<FinancialProfile>("/api/profile", { method: "GET" }),
-  saveProfile: (body: FinancialProfile) =>
-    apiFetch<FinancialProfile>("/api/profile", { method: "PUT", body: JSON.stringify(body) }),
+  profileProvenance: () => apiFetch<{
+    saved: boolean;
+    unconfirmed: string[];
+    fields: Record<string, { source: "example" | "missing" | "synced" | "manual" | "override"; at: string | null }>;
+  }>("/api/profile/provenance", { method: "GET" }),
+  saveProfile: (body: FinancialProfile, confirm = false) =>
+    apiFetch<FinancialProfile>(confirm ? "/api/profile?confirm_inputs=true" : "/api/profile", { method: "PUT", body: JSON.stringify(body) }),
   smartVaultStatus: () => apiFetch<SmartVaultStatus>("/api/profile/smart-vault-status", { method: "GET" }),
   syncSmartVault: (body: SmartVaultSyncRequest = {}) =>
     apiFetch<SmartVaultSyncResponse>("/api/profile/sync-smart-vault", { method: "POST", body: JSON.stringify(body) }),

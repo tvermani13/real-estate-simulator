@@ -176,6 +176,17 @@ class PlatformScopeTests(unittest.TestCase):
         self.assertEqual(len(self.client.get("/api/searches").json()), 1)
         self.assertEqual(self.client.get("/api/profile").json()["annual_gross_income"], 123456)
 
+    def test_profile_provenance_cannot_cross_an_owner_or_workspace(self) -> None:
+        profile = self.client.get("/api/profile").json()
+        self.client.put("/api/profile?confirm_inputs=true", json=profile)
+        self.assertEqual(self.client.get("/api/profile/provenance").json()["unconfirmed"], [])
+        for principal in (platform(WS_A, SUB_2), platform(WS_B, SUB_1)):
+            self.as_(principal)
+            provenance = self.client.get("/api/profile/provenance").json()
+            self.assertFalse(provenance["saved"])
+            self.assertTrue(provenance["unconfirmed"])
+            self.assertEqual({v["source"] for v in provenance["fields"].values()}, {"missing"})
+
     def test_profile_updates_replace_the_scopes_own_profile_only(self) -> None:
         self.client.put("/api/profile", json={"annual_gross_income": 1})
         self.client.put("/api/profile", json={"annual_gross_income": 2})

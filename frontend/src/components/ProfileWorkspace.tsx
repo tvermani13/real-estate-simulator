@@ -19,6 +19,8 @@ export function ProfileWorkspace() {
   const [profile, setProfile] = useState<FinancialProfile | null>(null);
   const [plan, setPlan] = useState<AffordabilityResponse | null>(null);
   const [svStatus, setSvStatus] = useState<SmartVaultStatus | null>(null);
+  const [provenance, setProvenance] = useState<Awaited<ReturnType<typeof api.profileProvenance>> | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -33,8 +35,10 @@ export function ProfileWorkspace() {
       api.profile(),
       api.affordability(),
       api.smartVaultStatus().catch(() => null),
+      api.profileProvenance().catch(() => null),
     ])
-      .then(([nextProfile, nextPlan, nextSvStatus]) => {
+      .then(([nextProfile, nextPlan, nextSvStatus, source]) => {
+        setProvenance(source);
         setProfile(nextProfile);
         setPlan(nextPlan);
         setSvStatus(nextSvStatus);
@@ -54,7 +58,9 @@ export function ProfileWorkspace() {
     setError(null);
     setMessage(null);
     try {
-      await api.saveProfile(profile);
+      setProfile(await api.saveProfile(profile, confirmed));
+      setConfirmed(false);
+      setProvenance(await api.profileProvenance().catch(() => null));
       setPlan(await api.affordability());
       setMessage("Financial profile saved. Your ranges and property scores are updated.");
     } catch (caught) {
@@ -75,6 +81,8 @@ export function ProfileWorkspace() {
         ...(oneTimeToken.trim() ? { access_token: oneTimeToken.trim() } : {}),
       });
       setProfile(res.profile);
+      setConfirmed(false);
+      setProvenance(await api.profileProvenance().catch(() => null));
       setOneTimeToken("");
       const [nextPlan, nextStatus] = await Promise.all([
         api.affordability(),
@@ -104,13 +112,25 @@ export function ProfileWorkspace() {
         eyebrow="Financial foundation"
         title="Tell us what the property has to fit around."
         description="Use current, household-level numbers. We hold back an emergency reserve first, then test payment capacity and upfront cash separately."
-        action={<button className="primary-button" onClick={() => void save()} disabled={saving}>{saving ? "Saving…" : "Save and recalculate"}</button>}
+        action={<button className="primary-button" onClick={() => void save()} disabled={saving || syncing}>{saving ? "Saving…" : "Save and recalculate"}</button>}
       />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="space-y-6">
           {error ? <ErrorNotice>{error}</ErrorNotice> : null}
           {message ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
+
+          {provenance?.unconfirmed.length ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+              <strong>Review the figures behind your buying range</strong>
+              <p className="mt-1">Some saved numbers may still be examples. Check these inputs before relying on the estimate.</p>
+              <p className="mt-2 text-xs leading-5">{provenance.unconfirmed.map((name) => name.replaceAll("_", " ")).join(" · ")}</p>
+              <label className="mt-3 flex items-start gap-2">
+                <input className="mt-1" type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                I reviewed my profile and confirm the values when I save. This does not share them with ChatGPT.
+              </label>
+            </div>
+          ) : null}
 
           <Panel className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
@@ -133,7 +153,7 @@ export function ProfileWorkspace() {
                 type="button"
                 className="secondary-button"
                 onClick={() => void syncFromSmartVault()}
-                disabled={syncing || !svStatus?.configured || (!svStatus.has_server_token && !oneTimeToken.trim())}
+                disabled={syncing || saving || !svStatus?.configured || (!svStatus.has_server_token && !oneTimeToken.trim())}
               >
                 {syncing ? "Syncing…" : "Sync from Smart Vault"}
               </button>
