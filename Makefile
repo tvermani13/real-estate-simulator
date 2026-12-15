@@ -25,6 +25,7 @@ smoke-mcp:
 
 smoke-tunnel: .venv/bin/tunnel-client
 	HEARTHLINE_TEST_TUNNEL_CLIENT=$< PYTHONPATH=backend $(PYTHON) scripts/smoke_mcp.py
+	PYTHONPATH=backend $(PYTHON) scripts/smoke_scoped_tunnel.py $<
 
 smoke-mcp-rollback:
 	python3 scripts/smoke_mcp_rollback.py

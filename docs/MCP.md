@@ -19,7 +19,8 @@ personal data. Starting the normal web app or Compose stack leaves MCP off.
 
 The local suite covers three different catalogs. The unauthenticated demo has
 three fixed tools. The protected scenario catalog has thirteen tools with invented data.
-The six owner-scoped reads run in an independent in-memory rehearsal. None connects
+The six owner-scoped reads run in an independent in-memory rehearsal through the
+[local proxy and a private socket](MCP-RUNBOOK.md#private-socket-and-proxy-discovery). None connects
 ChatGPT to a saved household.
 
 ## Run locally

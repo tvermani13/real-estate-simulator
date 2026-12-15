@@ -11,6 +11,25 @@ The local queue cannot prove [hosted tunnel](https://developers.openai.com/api/d
 permissions, browser reachability, or a ChatGPT invocation. Record those separately. Treat even derived
 results as disclosures to ChatGPT. No household data is allowed in this demo.
 
+## Private socket and proxy discovery
+
+The final step of `make smoke-tunnel` uses two temporary accounts, a demo scan and a
+confirmed example profile. The official development proxy forwards to a mode 0600
+Unix socket in a mode 0700 directory. The nominal upstream TCP port never listens.
+Only the issuer and the proxy use ephemeral loopback listeners. No remote credentials
+or account database are required.
+
+The test pins the expected proxy URL before discovery. The challenge must link to
+metadata on that proxy, and the resource must match the full proxy path. Consent,
+code exchange and refresh must all reject the nominal backend URL. A separate
+cookie-free client calls six tools, compares the budget to the web result, checks
+profile origins, tries the other account's search and verifies HTTP 401 after
+disconnect. See [the test](../scripts/smoke_scoped_tunnel.py).
+
+With tunnel-client v0.0.23 the local proxy passed this exercise. A separate doctor
+probe attempted TCP instead of reaching the socket. The earlier hosted demo used TCP.
+Require a separate hosted socket test before depending on this configuration.
+
 ## Interactive OAuth check
 
 Run `PYTHONPATH=backend .venv/bin/python scripts/smoke_mcp_browser.py` locally. Open the

@@ -7,7 +7,7 @@ Both OAuth test mode and the uncredentialed demo return examples. Neither can se
 ## Consent rehearsal
 
 The test issuer registers one public client with an exact redirect and resource. An authenticated
-browser principal must be supplied independently on both the consent page and form submission. The socket
+browser principal must be supplied independently on both the consent page and form submission. The fixed-example
 smoke test supplies an artificial identity and runs the issuer and MCP resource on separate
 loopback ports. The local proxy must preserve the 401 challenge and resource metadata URL.
 Only the resource listener runs behind the test proxy. The form uses a one-time owner-bound nonce and checks Origin.
@@ -115,7 +115,11 @@ Use the actual private plugin's registered callback for a future hosted run.
 The separate `mcp_rehearsal.create_rehearsal` factory accepts only an authorized,
 query-only in-memory SQLite connection. It has no entry point. Tests create records in
 a disposable database and exercise all six initial tools through the SDK's Streamable
-HTTP transport in process. The adapter image excludes the factory. The production web
+HTTP transport in process and through the official local development proxy. The
+[proxy test](MCP-RUNBOOK.md#private-socket-and-proxy-discovery) creates two disposable
+legacy accounts. It keeps the browser cookie on the issuer and uses only the
+proxy-facing resource as the token audience. The backend listens on a private Unix
+socket and reads a query-only projection without sessions or grant material. The adapter image excludes the factory. The production web
 service does not mount it. No household data belongs in the test database.
 
 The outer result always labels the fixture as synthetic and personalized access as

@@ -73,12 +73,19 @@ async def doctor_oauth(binary: str, registration: Registration) -> None:
     print("Official client confirmed a protected resource and automatic OAuth discovery")
 
 
-async def tunnel_check(binary: str, url: str, access: str | None, reg: Registration | None) -> None:
+TUNNEL_ID = "tunnel_" + "2" * 32
+
+
+@asynccontextmanager
+async def local_proxy(binary: str, url: str, listen: str = HOST + ":0"):
     """Run the official local queue and poller without any hosted credentials."""
+    if listen.partition(":")[0] != HOST:
+        raise ValueError("Expected a loopback listener")
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "ready.json"
         proxy = await asyncio.create_subprocess_exec(
-            binary, "dev", "proxy", "--mcp-server-url", url, "--duration", "25s",
+            binary, "dev", "proxy", "--listen", listen, "--tunnel-id", TUNNEL_ID,
+            "--mcp-server-url", url, "--duration", "25s",
             "--health-listen-addr", "127.0.0.1:0", "--url-file", str(path),
             env={"HOME": directory}, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
@@ -95,28 +102,7 @@ async def tunnel_check(binary: str, url: str, access: str | None, reg: Registrat
             async with httpx.AsyncClient(trust_env=False) as client:
                 ready = await client.get(info["health_url"])
                 ready.raise_for_status()
-                if access:
-                    denied = await client.post(info["mcp_url"], json={
-                        "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {},
-                    }, headers={"Accept": "application/json, text/event-stream"})
-                    if denied.status_code != 401 or "resource_metadata" not in denied.headers.get("www-authenticate", ""):
-                        raise RuntimeError(f"Proxy did not pass the bearer challenge ({denied.status_code})")
-            await check(info["mcp_url"], access)
-            if access and reg:
-                await check(info["mcp_url"], access, reconnect=True)
-                async with httpx.AsyncClient(trust_env=False) as client:
-                    revoked = await client.post(reg.issuer + "/revoke", data={
-                        "client_id": reg.client_id, "token": access,
-                    })
-                    revoked.raise_for_status()
-                    blocked = await client.post(info["mcp_url"], json={
-                        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                        "params": {"name": "hearthline_get_status", "arguments": {}},
-                    }, headers={"Accept": "application/json, text/event-stream",
-                                "Authorization": "Bearer " + access})
-                    if blocked.status_code != 401 or access in blocked.text:
-                        raise RuntimeError("Proxy did not enforce revocation")
-                    print("Reconnected through proxy and verified revocation")
+            yield info["mcp_url"]
         finally:
             if proxy.returncode is None:
                 proxy.terminate()
@@ -128,21 +114,60 @@ async def tunnel_check(binary: str, url: str, access: str | None, reg: Registrat
     print("Local tunnel-client proxy passed and stopped")
 
 
-async def consent_and_rotate(reg: Registration) -> str:
+async def tunnel_check(binary: str, url: str, access: str | None, reg: Registration | None) -> None:
+    async with local_proxy(binary, url) as endpoint:
+        if access:
+            async with httpx.AsyncClient(trust_env=False) as client:
+                await require_challenge(client, endpoint)
+        await check(endpoint, access)
+        if access and reg:
+            await check(endpoint, access, reconnect=True)
+            async with httpx.AsyncClient(trust_env=False) as client:
+                revoked = await client.post(reg.issuer + "/revoke", data={
+                    "client_id": reg.client_id, "token": access,
+                })
+                revoked.raise_for_status()
+                blocked = await client.post(endpoint, json={
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "hearthline_get_status", "arguments": {}},
+                }, headers={"Accept": "application/json, text/event-stream",
+                            "Authorization": "Bearer " + access})
+                if blocked.status_code != 401 or access in blocked.text:
+                    raise RuntimeError("Proxy did not enforce revocation")
+                print("Reconnected through proxy and verified revocation")
+
+
+async def require_challenge(client, endpoint, token=None):
+    headers = {"Accept": "application/json, text/event-stream"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    response = await client.post(endpoint, json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {},
+    }, headers=headers)
+    match = re.search(r'resource_metadata="([^"]+)"', response.headers.get("www-authenticate", ""))
+    if response.status_code != 401 or not match or (token and token in response.text):
+        raise RuntimeError("Expected a redacted bearer challenge")
+    return match[1]
+
+
+async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None) -> str:
     """Follow the pre-registered public client flow without printing codes, redirects or tokens."""
     verifier = secrets.token_urlsafe(48)
     state = secrets.token_urlsafe(24)
-    async with httpx.AsyncClient(base_url=reg.issuer, trust_env=False, follow_redirects=False) as client:
-        challenge = await client.post(reg.resource, json={})
-        if challenge.status_code != 401 or "resource_metadata" not in challenge.headers["www-authenticate"]:
-            raise RuntimeError("Missing bearer challenge")
-        discovery = re.search(r'resource_metadata="([^"]+)"', challenge.headers["www-authenticate"])
-        if not discovery or discovery[1] != reg.resource.removesuffix("/mcp") + "/.well-known/oauth-protected-resource":
+    async with (
+        httpx.AsyncClient(base_url=reg.issuer, trust_env=False) as client,
+        httpx.AsyncClient(base_url=reg.issuer, trust_env=False, cookies=cookies) as browser,
+    ):
+        discovery = await require_challenge(client, reg.resource)
+        url = urlsplit(reg.resource)
+        origin = f"{url.scheme}://{url.netloc}"
+        expected = origin + "/.well-known/oauth-protected-resource" + (url.path if upstream else "")
+        if discovery != expected:
             raise RuntimeError("Unexpected resource metadata URL")
-        resource = (await client.get(discovery[1])).json()
+        resource = (await client.get(discovery)).json()
         if resource["authorization_servers"] != [reg.issuer]:
             raise RuntimeError("Unexpected authorization server")
-        if (await client.get(reg.resource.removesuffix("/mcp") + "/authorize")).status_code != 404:
+        if not upstream and (await client.get(origin + "/authorize")).status_code != 404:
             raise RuntimeError("Issuer leaked onto the resource listener")
         if (await client.post("/mcp")).status_code != 404:
             raise RuntimeError("MCP leaked onto the issuer listener")
@@ -151,29 +176,45 @@ async def consent_and_rotate(reg: Registration) -> str:
                 or metadata.get("authorization_response_iss_parameter_supported") is not True):
             raise RuntimeError("Discovery binding mismatch")
         common = {"client_id": reg.client_id, "resource": reg.resource}
-        page = await client.get("/authorize", params={
+        params = {
             **common, "response_type": "code", "redirect_uri": reg.redirect_uri, "state": state,
             "scope": " ".join(sorted(SCOPES)), "code_challenge_method": "S256", "code_challenge": s256(verifier),
-        })
+        }
+        if upstream:
+            wrong = await browser.get("/authorize", params={**params, "resource": upstream})
+            if wrong.status_code != 400:
+                raise RuntimeError("Consent accepted the upstream URL")
+        page = await browser.get("/authorize", params=params)
         nonce = re.search(r'name="nonce" value="([^"]+)"', page.text)
         if not nonce:
             raise RuntimeError("Missing consent form")
-        redirect = await client.post("/authorize", headers={"Origin": reg.issuer},
-                                     data={"nonce": nonce[1], "decision": "allow"})
+        redirect = await browser.post("/authorize", headers={"Origin": reg.issuer},
+                                      data={"nonce": nonce[1], "decision": "allow"})
         target = urlsplit(redirect.headers["location"])
         result = parse_qs(target.query)
         if (target._replace(query="").geturl() != reg.redirect_uri or result.get("state") != [state]
                 or result.get("iss") != [reg.issuer]):
             raise RuntimeError("Consent redirect mismatch")
-        first = (await client.post("/token", data={
+
+        async def exchange(data):
+            if upstream:
+                wrong = await client.post("/token", data={**data, "resource": upstream})
+                if wrong.status_code != 400 or wrong.json() != {"error": "invalid_grant"}:
+                    raise RuntimeError("Token endpoint accepted the upstream URL")
+            response = await client.post("/token", data=data)
+            if response.status_code != 200:
+                raise RuntimeError("Token exchange failed")
+            return response.json()
+
+        first = await exchange({
             **common, "grant_type": "authorization_code", "code": result["code"][0],
             "redirect_uri": reg.redirect_uri, "code_verifier": verifier,
-        })).json()
-        rotated = (await client.post("/token", data={
+        })
+        rotated = await exchange({
             **common, "grant_type": "refresh_token", "refresh_token": first["refresh_token"],
-        })).json()
-        stale = await client.post(reg.resource, headers={"Authorization": "Bearer " + first["access_token"]})
-        if stale.status_code != 401 or rotated["refresh_token"] == first["refresh_token"]:
+        })
+        await require_challenge(client, reg.resource, first["access_token"])
+        if rotated["refresh_token"] == first["refresh_token"]:
             raise RuntimeError("Token rotation failed")
         print("OAuth discovery, synthetic consent, PKCE and refresh passed")
         return rotated["access_token"]
