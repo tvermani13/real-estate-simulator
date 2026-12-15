@@ -24,6 +24,10 @@ NO_STORE = {
     "X-Content-Type-Options": "nosniff",
 }
 
+# A no-referrer document can submit Origin: null. Preserve the exact origin
+# for CSRF validation without sending the authorization path or query.
+FORM_HEADERS = {**NO_STORE, "Referrer-Policy": "strict-origin"}
+
 
 def parameters(encoded: str, allowed: set[str]) -> dict[str, str]:
     try:
@@ -116,6 +120,18 @@ def issuer_routes(authority: GrantAuthority, browser_owner) -> list[Route]:
     if browser_owner is None or urlsplit(reg.issuer).path:
         raise ValueError("A verified browser owner and issuer origin are required")
 
+    # Browsers may enforce form-action on redirects as well as the POST.
+    # Only the configured callback origin may receive a cross-origin redirect.
+    callback = urlsplit(reg.redirect_uri)
+    if not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]{1,5})?", callback.netloc):
+        raise ValueError("Invalid callback origin")
+    consent_headers = {
+        **FORM_HEADERS,
+        "Content-Security-Policy": (
+            FORM_HEADERS["Content-Security-Policy"] + f" {callback.scheme}://{callback.netloc}"
+        ),
+    }
+
     def principal(request: Request):
         if (request.headers.getlist("host") != [urlsplit(reg.issuer).netloc]
                 or request.url.scheme != urlsplit(reg.issuer).scheme
@@ -145,7 +161,7 @@ def issuer_routes(authority: GrantAuthority, browser_owner) -> list[Route]:
                 "<p>Disconnect to stop future requests. Previous ChatGPT responses will remain.</p>"
                 '<form method="post" action="/connections">'
                 f'<input type="hidden" name="nonce" value="{nonce}">'
-                '<button type="submit">Disconnect</button></form>', headers=NO_STORE,
+                '<button type="submit">Disconnect</button></form>', headers=FORM_HEADERS,
             )
         except Denied:
             return invalid()
@@ -186,7 +202,7 @@ def issuer_routes(authority: GrantAuthority, browser_owner) -> list[Route]:
                     f'<input type="hidden" name="nonce" value="{nonce}">'
                     '<button name="decision" value="deny">Deny</button>'
                     '<button name="decision" value="allow">Allow examples</button></form>',
-                    headers=NO_STORE,
+                    headers=consent_headers,
                 )
             params = await form(request, {"nonce", "decision"})
             if params.get("decision") not in {"allow", "deny"}:

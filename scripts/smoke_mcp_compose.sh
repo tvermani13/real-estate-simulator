@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export HEARTHLINE_TUNNEL_ID=tunnel_22222222222222222222222222222222
 export HEARTHLINE_TUNNEL_KEY_FILE=/dev/null
-export COMPOSE_PROJECT_NAME="hearthline-mcp-check-$$"
+export COMPOSE_PROJECT_NAME="hearthline-mcp-check-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 base=(docker compose --env-file infra/.env.example -p "$COMPOSE_PROJECT_NAME" -f infra/docker-compose.yml)
 overlay=("${base[@]}" -f infra/docker-compose.mcp.yml)
 "${overlay[@]}" -f infra/docker-compose.markethub.yml config --quiet
@@ -12,7 +12,7 @@ if "${base[@]}" config --services | grep -q '^mcp'; then
   echo 'MCP must stay disabled in the default stack' >&2
   exit 1
 fi
-"${overlay[@]}" config --format json | python3 -c '
+"${overlay[@]}" config --no-env-resolution --format json | python3 -c '
 import json, sys
 services = json.load(sys.stdin)["services"]
 app = services["mcp"]
@@ -29,7 +29,16 @@ assert "--log.format=json" in tunnel["command"]
 '
 if [[ ${1:-} == --config-only ]]; then exit 0; fi
 stack=("${overlay[@]}" -f infra/docker-compose.mcp-test.yml)
-trap '"${stack[@]}" down --timeout 5' EXIT
+cleanup() {
+    "${stack[@]}" down --timeout 5
+    for service in mcp-tunnel mcp; do
+        tag="$COMPOSE_PROJECT_NAME-$service:latest"
+        if docker image inspect "$tag" >/dev/null 2>&1; then
+            docker image rm "$tag" >/dev/null
+        fi
+    done
+}
+trap cleanup EXIT
 "${stack[@]}" up --build --wait --wait-timeout 100 mcp mcp-tunnel
 "${stack[@]}" exec -T mcp python -c '
 from importlib.util import find_spec
@@ -39,9 +48,15 @@ assert not any(find_spec("app.services." + name) for name in
 '
 # The dev proxy replaces the hosted command. Run doctor with the original flags too.
 # Use only a disposable placeholder and the already isolated synthetic listener.
-"${overlay[@]}" config --format json | "${stack[@]}" exec -T mcp-tunnel python -c '
-import json, os, subprocess, sys, tempfile
+# Never pipe the web stack's resolved configuration into the tunnel container.
+"${overlay[@]}" config --no-env-resolution --format json mcp-tunnel | python3 -c '
+import json, os, sys
 service = json.load(sys.stdin)["services"]["mcp-tunnel"]
+assert service["environment"] == {"CONTROL_PLANE_TUNNEL_ID": os.environ["HEARTHLINE_TUNNEL_ID"]}
+json.dump({"environment": service["environment"], "command": service["command"]}, sys.stdout)
+' | "${stack[@]}" exec -T mcp-tunnel python -c '
+import json, os, subprocess, sys, tempfile
+service = json.load(sys.stdin)
 with tempfile.NamedTemporaryFile() as key:
     key.write(b"synthetic-check")
     key.flush()

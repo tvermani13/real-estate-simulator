@@ -45,7 +45,35 @@ async def check(url: str, access: str | None = None, *, reconnect: bool = False)
                     print(f"{name} passed")
 
 
-async def tunnel_check(binary: str, url: str, access: str | None) -> None:
+async def doctor_oauth(binary: str, registration: Registration) -> None:
+    """Check official client discovery before this test issues any credentials."""
+    if any(urlsplit(url).hostname != HOST for url in (registration.resource, registration.issuer)):
+        raise RuntimeError("Doctor checks require two local endpoints")
+    process = await asyncio.create_subprocess_exec(
+        binary, "doctor", "--json", "--mcp.oauth-discovery=auto",
+        "--mcp.oauth-trusted-origin=" + registration.issuer,
+        "--mcp.server-url=" + registration.resource, "--health.listen-addr=127.0.0.1:0",
+        "--control-plane.api-key=env:EXAMPLE", "--control-plane.tunnel-id=tunnel_" + "2" * 32,
+        env={"EXAMPLE": "synthetic-only"}, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        async with asyncio.timeout(12):
+            stdout, _ = await process.communicate()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    report = json.loads(stdout)
+    checks = {c["id"]: c for c in report["checks"]}
+    if process.returncode or report["result"] != "ok":
+        raise RuntimeError("OAuth doctor failed")
+    for name, code in (("mcp_server_reachable", 401), ("oauth_metadata", 200)):
+        if checks[name]["status"] != "PASS" or f"HTTP {code} " not in checks[name]["summary"]:
+            raise RuntimeError("OAuth doctor missed the protected resource or challenge")
+    print("Official client confirmed a protected resource and automatic OAuth discovery")
+
+
+async def tunnel_check(binary: str, url: str, access: str | None, reg: Registration | None) -> None:
     """Run the official local queue and poller without any hosted credentials."""
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "ready.json"
@@ -74,6 +102,21 @@ async def tunnel_check(binary: str, url: str, access: str | None) -> None:
                     if denied.status_code != 401 or "resource_metadata" not in denied.headers.get("www-authenticate", ""):
                         raise RuntimeError(f"Proxy did not pass the bearer challenge ({denied.status_code})")
             await check(info["mcp_url"], access)
+            if access and reg:
+                await check(info["mcp_url"], access, reconnect=True)
+                async with httpx.AsyncClient(trust_env=False) as client:
+                    revoked = await client.post(reg.issuer + "/revoke", data={
+                        "client_id": reg.client_id, "token": access,
+                    })
+                    revoked.raise_for_status()
+                    blocked = await client.post(info["mcp_url"], json={
+                        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                        "params": {"name": "hearthline_get_status", "arguments": {}},
+                    }, headers={"Accept": "application/json, text/event-stream",
+                                "Authorization": "Bearer " + access})
+                    if blocked.status_code != 401 or access in blocked.text:
+                        raise RuntimeError("Proxy did not enforce revocation")
+                    print("Reconnected through proxy and verified revocation")
         finally:
             if proxy.returncode is None:
                 proxy.terminate()
@@ -158,7 +201,7 @@ async def exercise(protected: bool) -> None:
         resource = stack.enter_context(socket.socket())
         resource.bind((HOST, 0))
         url = f"http://{HOST}:{resource.getsockname()[1]}/mcp"
-        authority = access = None
+        authority = access = reg = None
         if protected:
             issuer = stack.enter_context(socket.socket())
             issuer.bind((HOST, 0))
@@ -169,12 +212,16 @@ async def exercise(protected: bool) -> None:
             web = Starlette(routes=issuer_routes(authority, lambda _: owner))
             await stack.enter_async_context(listener(web, issuer))
         await stack.enter_async_context(listener(create_app(authority=authority), resource))
+        binary = os.environ.get("HEARTHLINE_TEST_TUNNEL_CLIENT")
         if protected:
+            if binary:
+                await doctor_oauth(binary, reg)
             access = await consent_and_rotate(reg)
         await check(url, access)
-        if binary := os.environ.get("HEARTHLINE_TEST_TUNNEL_CLIENT"):
-            await tunnel_check(binary, url, access)
-            await check(url, access, reconnect=True)
+        if binary:
+            await tunnel_check(binary, url, access, reg)
+            if not protected:
+                await check(url, reconnect=True)
 
 
 async def main() -> None:

@@ -49,6 +49,10 @@ class OAuthTests(unittest.TestCase):
         response = self.client.get("/authorize", params=self.params)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.headers["Referrer-Policy"], "strict-origin")
+        self.assertTrue(response.headers["Content-Security-Policy"].endswith(
+            "form-action 'self' https://client.invalid"
+        ))
         return re.search(r'name="nonce" value="([^"]+)"', response.text)[1]
 
     def decide(self, nonce, decision="allow", origin=ORIGIN):
@@ -137,6 +141,10 @@ class OAuthTests(unittest.TestCase):
     def test_consent_denial_expiry_origin_and_owner_changes(self):
         nonce = self.begin()
         self.assertEqual(self.decide(nonce, origin="https://third.invalid").status_code, 400)
+        self.assertEqual(self.decide(nonce, origin="null").status_code, 400)
+        self.assertEqual(self.client.post("/authorize", data={
+            "nonce": nonce, "decision": "allow",
+        }).status_code, 400)
         deny = self.decide(nonce, "deny")
         self.assertIn("error=access_denied", deny.headers["location"])
         self.assertEqual(parse_qs(urlsplit(deny.headers["location"]).query)["iss"], [REG.issuer])

@@ -11,6 +11,28 @@ The local queue cannot prove [hosted tunnel](https://developers.openai.com/api/d
 permissions, browser reachability, or a ChatGPT invocation. Record those separately. Treat even derived
 results as disclosures to ChatGPT. No household data is allowed in this demo.
 
+## Interactive OAuth check
+
+Run `PYTHONPATH=backend .venv/bin/python scripts/smoke_mcp_browser.py` locally. Open the
+printed loopback URL. The program starts an example client, issuer and protected resource
+on three separate ports for up to five minutes. It supplies a synthetic identity without
+a login and does not access saved records. Deny the first request, retry, allow the two
+example read scopes, and disconnect. Check that the browser displays no active connection
+and the program confirms rejection of the rotated access token.
+
+On December 15, 2026 ET the browser check first failed on the consent POST, then exposed
+a redirect blocked by form policy. The forms now preserve the origin while omitting the
+path and query from the referrer. The authorization form permits the registered callback
+origin in addition to self. The application still checks the complete registered URI.
+Denial, retry, approval, issuer and state checks, S256 exchange, rotation, synthetic status
+and disconnect all passed on the corrected flow.
+
+The protected pass of `make smoke-tunnel` now additionally runs the official doctor with
+automatic discovery and a placeholder key, checks HTTP 401 on the resource and HTTP 200
+on the metadata, reconnects via the local proxy and verifies that revocation returns 401.
+The static DGX demo uses disabled OAuth discovery. A protected hosted test must use its
+own configuration and a reachable issuer. Never expose the loopback test issuer.
+
 ## Web continuity test
 
 Run `make smoke-mcp-rollback` on a local Docker host. It creates a uniquely named project,
