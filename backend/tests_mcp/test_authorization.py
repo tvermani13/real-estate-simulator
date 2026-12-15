@@ -242,6 +242,12 @@ class OAuthTests(unittest.TestCase):
         self.assertEqual(len(compare["best_three"]), 3)
         self.assertEqual(compare["benchmark"]["listing_id"], "demo-4")
         self.assertGreater(compare["comparison"]["incremental_cash"], 0)
+        self.assertEqual(compare["two_family_review"][0]["missing"],
+                         ["legal two-unit record", "tenant unit rent evidence"])
+        self.assertEqual(compare["detached_watchlist"][0]["history"]["change_usd"], -15000)
+        for condo in compare["best_three"]:
+            self.assertEqual(condo["extra_cash_vs_benchmark"],
+                             round(condo["cash_required"] - compare["benchmark"]["cash_required"], 2))
         empty = self.extended(access, "hearthline_compare_acquisitions", {"max_station_walk_minutes": 2})
         self.assertIsNone(empty["structuredContent"]["comparison"])
         self.assertTrue(empty["structuredContent"]["unresolved"])

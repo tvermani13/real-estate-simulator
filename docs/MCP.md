@@ -49,6 +49,12 @@ and walking times are invented. No tools on this server can read the application
 - Underwrite a sample two-family and compare it with the lowest-priced qualifying condo.
   Five- and ten-year deltas cover housing and reinvestment only. They exclude household assets,
   income tax effects and changes to operating costs. The downside case reduces rent by 10%.
+  Each of the three ranked condos shows the extra cash required relative to the benchmark.
+  A separate review list reports missing legal and rent evidence without estimating returns.
+- The acquisition result keeps a passive detached-house history separate from ranked condos.
+  It requires explicit detached evidence and accepts up to twelve dated observations.
+  Unknown dues prevent an affordability verdict. These examples do not persist observations
+  or schedule scans.
 
 The provider implementation budgets at most eight requests across four markets, reports
 coverage per city and separates quota, timeout and incomplete results from empty inventory.

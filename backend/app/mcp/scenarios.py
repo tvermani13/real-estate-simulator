@@ -1,6 +1,7 @@
 """A closed synthetic inventory for OAuth integration tests. No arbitrary financial or listing payloads."""
 
 from dataclasses import replace
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -14,6 +15,7 @@ from app.engine.tax_drag import estimate_gross_sale_for_net_cash
 from app.mcp.contracts import SyntheticResult
 from app.mcp.tools import example_profile
 from app.routes.product_models import PropertyListing, SearchCriteria
+from app.services.house_watch import DetachedHistory, Pending, PricePoint, detached_history, separate_two_family
 from app.services.market_comparison import Coverage, compare_markets
 from app.services.property_providers import ListingPage, PropertyProvider
 from app.services.transit import Evidence, Point, STATIONS, screen_condos
@@ -205,9 +207,23 @@ class HouseResult(SyntheticResult):
     evidence: Literal["simulated"] = "simulated"
 
 
+class RankedCondo(ListingResult):
+    extra_cash_vs_benchmark: float
+
+
+class WatchExample(Closed):
+    market: City
+    evidence: Literal["simulated"] = "simulated"
+    history: DetachedHistory
+
+
 class AcquisitionResult(SyntheticResult):
     benchmark: ListingResult | None
-    best_three: list[ListingResult] = Field(max_length=3)
+    best_three: list[RankedCondo] = Field(max_length=3)
+    two_family_review: list[Pending] = Field(max_length=5)
+    detached_watchlist: list[WatchExample] = Field(max_length=4)
+    route_source: Literal["simulated"] = "simulated"
+    partial: bool
     house: HouseResult
     comparison: Comparison | None
     unresolved: list[str]
@@ -237,17 +253,42 @@ async def acquisitions(args: Screen) -> AcquisitionResult:
     screened = await markets(args)
     benchmark = min(screened.ranked, key=lambda item: item.price, default=None)
     comparison = None
+    profile = example_profile()
+    deal = two_family()
+    ready, review, _ = separate_two_family({
+        "two-family-a": deal,
+        "two-family-b": deal.model_copy(update={
+            "legal_status": "unconfirmed", "legal_record": None, "tenant_unit": Unit(unit_id="B"),
+        }),
+    })
+    watch = []
+    if "Stamford, CT" in args.markets:
+        detached = PropertyListing(
+            id="demo-detached", provider="demo", address="Example only", city="Stamford", state="CT",
+            price=535000, bedrooms=3, bathrooms=2, property_type="Single Family",
+            hoa_monthly=0, hoa_source="verified",
+        )
+        record = detached_history(
+            detached, profile, date(2025, 3, 1),
+            [PricePoint(observed=date(2025, 1, 1), price_usd=550000)],
+            detached=True, detached_record="simulated",
+        )
+        if record:
+            watch.append(WatchExample(market="Stamford, CT", history=record))
     if benchmark:
-        profile = example_profile()
         condo = CondoBenchmark(
             price=benchmark.price, monthly_cost=benchmark.monthly_cost, cash_required=benchmark.cash_required,
             down_payment=profile.primary_down_payment_pct, annual_rate=profile.mortgage_rate, years=profile.mortgage_term_years,
         )
-        comparison = compare(two_family(), condo, ProjectionAssumptions(
+        comparison = compare(ready["two-family-a"], condo, ProjectionAssumptions(
             annual_appreciation=.025, annual_reinvestment_return=.05, sale_cost_rate=.06,
         ))
     return AcquisitionResult(
-        **DEMO, benchmark=benchmark, best_three=screened.ranked[:3], house=await house(Closed()),
+        **DEMO, benchmark=benchmark, best_three=[
+            RankedCondo(**row.model_dump(), extra_cash_vs_benchmark=round(row.cash_required - benchmark.cash_required, 2))
+            for row in screened.ranked[:3] if benchmark
+        ], house=await house(Closed()), partial=screened.partial,
+        two_family_review=review, detached_watchlist=watch,
         comparison=comparison, unresolved=[] if benchmark else ["No qualifying example condo"],
     )
 
