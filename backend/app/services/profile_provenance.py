@@ -1,6 +1,8 @@
 """Persist trusted field origins inside the existing owner-scoped profile JSON."""
 
+import math
 import sqlite3
+from datetime import datetime
 from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
@@ -27,6 +29,7 @@ class Origin(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     source: Literal["example", "missing", "manual", "synced", "override"]
     at: AwareDatetime | None = None
+    upstream_as_of: AwareDatetime | None = None
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,12 @@ class ProfileRecord:
     @property
     def unconfirmed(self) -> list[str]:
         return sorted(k for k in PRIMARY_INPUTS if self.origins[k].source in {"missing", "example"})
+
+    @property
+    def oldest_import(self) -> datetime | None:
+        # A balance-only sync cannot refresh a previously imported income field.
+        dates = [self.origins[k].upstream_as_of for k in PRIMARY_INPUTS if self.origins[k].source == "synced"]
+        return min(dates) if dates and all(dates) else None
 
     def for_analysis(self) -> FinancialProfile | None:
         return self.profile if self.saved and not self.unconfirmed else None
@@ -122,6 +131,11 @@ def save_snapshot(scope: Scope, snapshot: dict, *, preserve_overrides: bool, app
         mapped = {**BALANCE_FIELD_MAP, **(CASHFLOW_FIELD_MAP if apply_cashflow else {})}
         unknown = set(snapshot.get("unknownFields") or [])
         totals = {k: v for k, v in (snapshot.get("totals") or {}).items() if k not in unknown}
+        for key in mapped:
+            value = totals.get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                      or not 0 <= value <= 10_000_000_000 or not math.isfinite(value)):
+                raise ValueError("Invalid snapshot total")
         if snapshot.get("currency", "USD") != "USD":
             raise ValueError("Unsupported snapshot currency")
         profile, updated, kept, missing = apply_snapshot_to_profile(
@@ -130,9 +144,18 @@ def save_snapshot(scope: Scope, snapshot: dict, *, preserve_overrides: bool, app
         )
         profile = FinancialProfile.model_validate(profile.model_dump())
         now = utc_now()
+        as_of = None
+        raw_date = snapshot.get("asOf")
+        if isinstance(raw_date, str):
+            try:
+                reported = datetime.fromisoformat(raw_date)
+                if reported.tzinfo is not None and reported <= now:
+                    as_of = reported
+            except ValueError:
+                pass
         for k in mapped.values():
             if k in updated:
-                origins[k] = Origin(source="synced", at=now)
+                origins[k] = Origin(source="synced", at=now, upstream_as_of=as_of)
             elif origins[k].source == "synced":
                 # A later incomplete snapshot cannot refresh a previously imported value.
                 origins[k] = Origin(source="missing")

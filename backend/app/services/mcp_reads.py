@@ -33,7 +33,7 @@ class Status(Closed):
     profile: Literal["missing", "unconfirmed", "ready"]
     oldest_input_recorded_at: AwareDatetime | None
     # Confirmation timestamps cannot establish the age of upstream bank data.
-    upstream_as_of: None = None
+    upstream_as_of: AwareDatetime | None = None
 
 
 class Missing(Closed):
@@ -172,6 +172,7 @@ class ScopedReads:
         if operation == "hearthline_get_status":
             return Status(
                 profile="ready" if profile else ("unconfirmed" if record.saved else "missing"),
+                upstream_as_of=record.oldest_import if profile else None,
                 oldest_input_recorded_at=min(record.origins[k].at for k in PRIMARY_INPUTS) if profile else None,
             )
         if profile is None:

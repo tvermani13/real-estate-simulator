@@ -15,6 +15,20 @@ type NumericKey = {
   [K in keyof FinancialProfile]-?: FinancialProfile[K] extends number ? K : never;
 }[keyof FinancialProfile];
 
+const sourceNames = {
+  example: "Example",
+  missing: "Unconfirmed",
+  manual: "Manual",
+  synced: "Smart Vault",
+  override: "Manual override",
+};
+
+function recordedDate(value?: string | null) {
+  return value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })
+    : "Unknown";
+}
+
 export function ProfileWorkspace() {
   const [profile, setProfile] = useState<FinancialProfile | null>(null);
   const [plan, setPlan] = useState<AffordabilityResponse | null>(null);
@@ -200,7 +214,7 @@ export function ProfileWorkspace() {
                   <span className="font-semibold text-slate-800">
                     Snapshot <code className="font-mono">{profile.smart_vault_snapshot.snapshot_id}</code>
                   </span>
-                  <span>· as of {new Date(profile.smart_vault_snapshot.as_of).toLocaleDateString("en-US")}</span>
+                  <span>· source date {recordedDate(profile.smart_vault_snapshot.as_of)}</span>
                   {profile.smart_vault_snapshot.overridden_fields.length > 0 ? (
                     <Pill tone="neutral">
                       {profile.smart_vault_snapshot.overridden_fields.length} manual override
@@ -215,6 +229,39 @@ export function ProfileWorkspace() {
               ) : null}
             </div>
           </Panel>
+
+          {provenance ? (
+            <details className="rounded-xl border border-slate-200 bg-white text-sm text-slate-700">
+              <summary className="cursor-pointer px-5 py-4 font-semibold text-slate-900">Sources of saved profile inputs</summary>
+              <div className="px-5 pb-4">
+                <p className="mb-3 text-xs leading-5 text-slate-500">
+                  Recorded shows when Hearthline saved a value. Source date shows when Smart Vault measured it.
+                  Changes here appear after you save.
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-500">
+                      <tr>{["Input", "Source", "Recorded", "Source date"].map((title) => (
+                        <th key={title} scope="col" className="py-2 pr-3 font-medium">{title}</th>
+                      ))}</tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {Object.entries(provenance.fields).sort(([a], [b]) => a.localeCompare(b)).map(([field, origin]) => (
+                        <tr key={field}>
+                          <th scope="row" className="py-2 pr-3 font-medium first-letter:uppercase">{field.replaceAll("_", " ")}</th>
+                          <td className="py-2 pr-3">{sourceNames[origin.source]}</td>
+                          <td className="whitespace-nowrap py-2 pr-3">{origin.at ? recordedDate(origin.at) : "—"}</td>
+                          <td className="whitespace-nowrap py-2">{origin.source === "synced" ? recordedDate(origin.upstream_as_of) : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </details>
+          ) : (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Source details are unavailable. Review your inputs before relying on the estimate.</p>
+          )}
 
           <FormSection index="01" title="Income and monthly obligations" description="Use gross income for lender-style debt ratios and take-home income for your practical comfort limit.">
             <MoneyInput label="Annual gross household income" value={profile.annual_gross_income} onChange={(value) => updateNumber("annual_gross_income", value)} />

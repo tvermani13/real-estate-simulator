@@ -1,6 +1,7 @@
 """Exercise the backend boundary with temporary SQLite records only."""
 
 import secrets
+from datetime import datetime
 import sqlite3
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ from app.engine.property_matcher import analyze_property
 from app.mcp.authorization import Authority, BUDGET, Denied, InsufficientScope, Registration, SCOPES, SIMULATE, s256
 from app.routes.product_models import FinancialProfile, PropertyListing, SearchCriteria
 from app.services.mcp_reads import ResourceUnavailable, ScopedReads
-from app.services.profile_provenance import save_examples, save_manual
+from app.services.profile_provenance import save_examples, save_manual, save_snapshot
 
 A = Scope.platform("ws_" + "a" * 20, "usr_" + "1" * 22)
 B = Scope.platform(A.workspace_id, "usr_" + "2" * 22)
@@ -129,6 +130,26 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         status = await self.read(A, "get_status")
         self.assertIsNotNone(status.oldest_input_recorded_at)
         self.assertIsNone(status.upstream_as_of)
+
+    async def test_status_distinguishes_import_date_from_save_time(self):
+        self.seed(A)
+        def sync(date, cashflow):
+            save_snapshot(A, {"snapshotId": PRIVATE, "asOf": date,
+                              "totals": {"liquidCash": 73000, "monthlyTakeHomeIncome": 7000}},
+                          apply_cashflow=cashflow, preserve_overrides=True)
+
+        first = "2025-01-01T03:00:00Z"
+        second = "2025-01-03T03:00:00Z"
+        sync(first, True)
+        sync(second, False)
+        status = await self.read(A, "get_status")
+        self.assertEqual(status.upstream_as_of, datetime.fromisoformat(first))
+        self.assertGreater(status.oldest_input_recorded_at, status.upstream_as_of)
+        save_manual(A, FinancialProfile(monthly_take_home_income=6000), confirm=False)
+        self.assertEqual((await self.read(A, "get_status")).upstream_as_of, datetime.fromisoformat(second))
+        for invalid in ("", "not-a-time", "2999-01-01T00:00:00Z", "2025-02-02"):
+            sync(invalid, False)
+            self.assertIsNone((await self.read(A, "get_status")).upstream_as_of)
 
     async def test_preview_is_read_only_and_revocation_blocks_in_flight_results(self):
         _, match, _ = self.seed(A)

@@ -150,7 +150,8 @@ class SmartVaultSnapshotSyncTests(unittest.TestCase):
 
     def test_unsupported_currency_and_malformed_totals_leave_profile_unchanged(self) -> None:
         before = read_profile(self.scope)
-        for patch_data in ({"currency": "EUR"}, {"totals": {"liquidCash": "bad"}}):
+        for patch_data in ({"currency": "EUR"}, *({"totals": {"liquidCash": value}}
+                                               for value in ("bad", False, -1, float("nan"), float("inf")))):
             snap = {"snapshotId": "demo", **patch_data}
             with patch("app.routes.product.fetch_financial_snapshot", new=AsyncMock(return_value=snap)):
                 self.assertEqual(self.client.post("/api/profile/sync-smart-vault", json={}).status_code, 502)

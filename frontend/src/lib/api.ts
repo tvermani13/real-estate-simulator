@@ -397,7 +397,7 @@ export const api = {
   profileProvenance: () => apiFetch<{
     saved: boolean;
     unconfirmed: string[];
-    fields: Record<string, { source: "example" | "missing" | "synced" | "manual" | "override"; at: string | null }>;
+    fields: Record<string, { source: "example" | "missing" | "synced" | "manual" | "override"; at: string | null; upstream_as_of: string | null }>;
   }>("/api/profile/provenance", { method: "GET" }),
   saveProfile: (body: FinancialProfile, confirm = false) =>
     apiFetch<FinancialProfile>(confirm ? "/api/profile?confirm_inputs=true" : "/api/profile", { method: "PUT", body: JSON.stringify(body) }),

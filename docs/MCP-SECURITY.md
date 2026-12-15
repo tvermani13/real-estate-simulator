@@ -52,3 +52,13 @@ emails, free text, raw profile values and provider payloads. Historical rows car
 times and no active claim. Missing or illustrative primary inputs block personalized calculations.
 Observed membership loss invalidates the grant. Registration changes invalidate pending consent
 and code exchange. These checks do not authorize connecting a live household.
+
+## Field freshness
+
+The profile's saved input details distinguish the last recorded edit from the source measurement
+date. A partial import preserves dates for untouched fields. Manual overrides clear upstream
+dates on those fields. A missing, unzoned, malformed or future source time cannot establish
+freshness. Missing dates on older rows remain unknown. The offline status projection reports
+the oldest verified source time across synced primary inputs only when all of them have one.
+It reports no source time for an unconfirmed or manual-only profile. Snapshot timestamps say
+nothing about whether the upstream connection is still active.
