@@ -55,24 +55,12 @@ engines as the web app. The shared preview service only fetches and ranks. The s
 its lease, ownership check inside the write transaction, match updates, timestamps and legacy alerts.
 The adapter explicitly constructs the demo provider regardless of the web app's configuration.
 
-## Before connecting ChatGPT
+## Remaining hosted acceptance
 
 1. Verify Platform tunnel permissions and ChatGPT workspace association independently. Rehearse
    discovery and all three synthetic calls in a fresh conversation. Test disconnect and ordinary
    web access. The local smoke check does not exercise the [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
    The hosted 120-second deadline includes queue time. Keep runtime credentials outside deployment sync.
-2. Choose an external OAuth issuer and prove browser authorization, discovery, token exchange and
-   refresh reachability. The tunnel can carry discovery but does not expose the issuer automatically.
-   Require PKCE S256, exact callbacks, resource and client validation, expiry, consent, scopes,
-   revocation and quotas. Resolve the principal inside Hearthline on each call. Preserve the
-   single-worker verifier and test wrong-owner, wrong-workspace, guessed-ID and legacy isolation.
-   A future adapter should call a narrow authenticated backend interface without mounting SQLite.
-3. Record profile provenance first. Registration saves the illustrative defaults and the current
-   lookup also supplies examples for a missing row. A row or a timestamp alone cannot establish
-   that a person entered their finances. Return a missing-profile result until inputs are confirmed.
-   Distinguish manual entries, imports and overrides. Preserve unknown dues before screening live listings.
-4. Test the disclosure boundary again with synthetic sensitive markers, malformed protocol messages
-   and failure paths before enabling any personal data. Returned fields reach ChatGPT. Keep raw balances,
-   snapshots, tokens, recipient addresses and untrusted listing text out of responses and logs.
-5. Rehearse a separate optional overlay, retaining Market Hub and the existing gateway. The current
-   deployment script explicitly selects only the base Compose file. Verify rollback before any release.
+2. Complete the [authorization and profile checks](MCP-SECURITY.md) with real identity infrastructure
+   and synthetic accounts. Test the [optional overlay and its rollback](MCP-RUNBOOK.md) separately.
+   Local tests use the official client with an in-memory queue. Hosted ChatGPT acceptance is outstanding.

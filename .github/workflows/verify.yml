@@ -28,7 +28,7 @@ jobs:
       - run: python scripts/smoke_platform.py
       - run: cd backend && python -m pip install --requirement requirements-mcp.lock
       - run: python -m pip check
-      - run: make PYTHON=python test-mcp smoke-mcp
+      - run: make PYTHON=python test-mcp smoke-mcp smoke-tunnel
 
   frontend:
     runs-on: ubuntu-latest
@@ -52,6 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose --env-file infra/.env.example -f infra/docker-compose.yml --profile jobs config --quiet
+      - run: make smoke-mcp-compose
       - run: docker compose --env-file infra/.env.example -f infra/docker-compose.yml build backend frontend
       - run: docker compose --env-file infra/.env.example -f infra/docker-compose.yml up -d --wait --wait-timeout 120
       - run: python3 scripts/smoke_stack.py --authenticated

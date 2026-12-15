@@ -1,0 +1,65 @@
+# Explicitly selected synthetic demo. No published ports or application data volume.
+services:
+  mcp:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.mcp
+      target: adapter
+    networks: [mcp_egress]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 64
+    cpus: "0.5"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1',8765),2).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 4
+      start_period: 5s
+
+  mcp-tunnel:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.mcp
+      target: tunnel
+    network_mode: service:mcp
+    depends_on:
+      mcp:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 64
+    cpus: "0.25"
+    mem_limit: 256m
+    environment:
+      CONTROL_PLANE_TUNNEL_ID: ${HEARTHLINE_TUNNEL_ID:?provide a dedicated synthetic tunnel ID}
+    secrets: [hearthline_tunnel_key]
+    command:
+      - run
+      - --control-plane.api-key=file:/run/secrets/hearthline_tunnel_key
+      - --mcp.server-url=http://127.0.0.1:8765/mcp
+      - --mcp.oauth-discovery=disabled
+      - --health.listen-addr=127.0.0.1:8080
+      - --log.level=warn
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz',timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
+
+networks:
+  mcp_egress: {}
+secrets:
+  hearthline_tunnel_key:
+    file: ${HEARTHLINE_TUNNEL_KEY_FILE:?provide an absolute path outside the checkout}
