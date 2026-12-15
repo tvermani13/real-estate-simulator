@@ -14,7 +14,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 from app.core.database import json_loads
 from app.engine.affordability import calculate_affordability
 from app.engine.property_matcher import analyze_property
-from app.mcp.authorization import BUDGET, Denied, GrantAuthority
+from app.mcp.authorization import BUDGET, PERMISSIONS, Denied, GrantAuthority
 from app.routes.product_models import PropertyMatch, SearchCriteria
 from app.services.profile_provenance import PRIMARY_INPUTS, _read
 from app.services.property_providers import DemoPropertyProvider
@@ -105,6 +105,13 @@ def _listing(match: PropertyMatch, *, key=None, seen=None, derived=False) -> Lis
     )
 
 
+def read_scopes(name: str) -> frozenset[str]:
+    # The static market status contains no profile. The backend status does.
+    if name not in PERMISSIONS:
+        raise Denied
+    return frozenset(PERMISSIONS[name] | ({BUDGET} if name == "hearthline_get_status" else set()))
+
+
 class ScopedReads:
     def __init__(self, authority: GrantAuthority, db: sqlite3.Connection):
         if not db.execute("PRAGMA query_only").fetchone()[0]:
@@ -113,9 +120,7 @@ class ScopedReads:
         self.db = db
 
     async def call(self, token: str, operation: str, *, resource_id: str | None = None):
-        # The static market status contains no profile. The backend status does.
-        required = frozenset({BUDGET}) if operation == "hearthline_get_status" else frozenset()
-        owner = self.auth.authorize(token, operation, required=required)
+        owner = self.auth.authorize(token, operation, required=read_scopes(operation))
         has_id = operation in {"hearthline_get_matches", "hearthline_analyze_property"}
         if has_id != (resource_id is not None):
             raise ResourceUnavailable

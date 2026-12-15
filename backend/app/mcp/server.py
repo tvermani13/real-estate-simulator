@@ -124,8 +124,12 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
 
 
 def create_app(*, authority: GrantAuthority | None = None) -> Starlette:
+    return resource_app(server, authority)
+
+
+def resource_app(sdk: Server, authority: GrantAuthority | None) -> Starlette:
     manager = StreamableHTTPSessionManager(
-        app=server,
+        app=sdk,
         stateless=True,
         json_response=True,
         max_request_body_size=16_384,

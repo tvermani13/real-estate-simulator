@@ -199,3 +199,74 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.keys[A] = self.issue(A, (SIMULATE, BUDGET))
         with self.assertRaises(InsufficientScope):
             await self.read(A, "analyze_property", match)
+
+    async def test_scoped_sdk_tools_keep_owners_isolated_over_streamable_http(self):
+        import json
+        import httpx
+        from contextlib import closing
+        from app.services.mcp_rehearsal import create_rehearsal
+
+        missing, unconfirmed = Scope.platform(A.workspace_id, "usr_" + "3"*22), Scope.platform(A.workspace_id, "usr_" + "4"*22)
+        self.auth.active_owner = {*self.owners, missing, unconfirmed}.__contains__
+        save_examples(unconfirmed)
+        self.keys.update({owner: self.issue(owner) for owner in (missing, unconfirmed)})
+        rows = {owner: self.seed(owner, i) for i, owner in enumerate(self.owners)}
+        with self.assertRaises(ValueError):
+            create_rehearsal(self.auth, self.db)
+        memory = self.enterContext(closing(sqlite3.connect(":memory:")))
+        memory.row_factory = sqlite3.Row
+        self.db.backup(memory)
+        memory.execute("PRAGMA query_only=ON")
+        before = list(memory.iterdump())
+        app = create_rehearsal(self.auth, memory)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+            headers={"accept": "application/json, text/event-stream"},
+        ) as client:
+
+            async def rpc(owner, name=None, **arguments):
+                payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+                if name:
+                    payload.update(method="tools/call", params={"name": "hearthline_" + name, "arguments": arguments})
+                response = await client.post("/mcp", headers={"authorization": "Bearer " + self.keys[owner]}, json=payload)
+                self.assertEqual(response.status_code, 200)
+                for private in (PRIVATE, *self.keys.values(), A.owner_sub, A.workspace_id, "101111", "liquid_cash",
+                                "notification_email", "snapshot", "net_worth"):
+                    self.assertNotIn(private, response.text)
+                result = response.json()["result"]
+                if not name or result.get("isError"):
+                    return result
+                data = result["structuredContent"]
+                self.assertEqual(json.loads(result["content"][0]["text"]), data)
+                self.assertIs(data["personalized_access"], False)
+                self.assertEqual((data["profile_source"], data["provider_mode"]), ("synthetic", "demo"))
+                return data["result"]
+
+            catalog = {t["name"]: t for t in (await rpc(A))["tools"]}
+            self.assertEqual(len(catalog), 6)
+            tools = catalog["hearthline_get_status"]
+            self.assertEqual(set(tools["_meta"]["securitySchemes"][0]["scopes"]), {MARKET, BUDGET})
+            for owner, (search, match, profile) in rows.items():
+                self.assertEqual((await rpc(owner, "get_status"))["profile"], "ready")
+                budget = await rpc(owner, "get_affordability")
+                self.assertEqual(budget["comfortable_max_usd"], calculate_affordability(profile).primary.comfortable_max)
+                self.assertEqual((await rpc(owner, "list_searches"))["items"][0]["search_id"], search)
+                history = await rpc(owner, "get_matches", search_id=search)
+                self.assertEqual(history["items"][0]["match_id"], match)
+                self.assertFalse(history["items"][0]["active_confirmed"])
+                self.assertEqual((await rpc(owner, "preview_scan"))["source"], "demo")
+                detail = await rpc(owner, "analyze_property", match_id=match)
+                self.assertIsNone(detail["items"][0]["monthly_cost_usd"])
+                unavailable = await rpc(owner, "get_matches", search_id=str(uuid4()))
+                self.assertTrue(unavailable["isError"])
+                for other in set(rows) - {owner}:
+                    self.assertEqual(await rpc(owner, "get_matches", search_id=rows[other][0]), unavailable)
+                    self.assertEqual(await rpc(owner, "analyze_property", match_id=rows[other][1]), unavailable)
+                self.assertTrue((await rpc(owner, "get_status", owner_sub=PRIVATE))["isError"])
+            for owner, state in ((missing, "missing"), (unconfirmed, "unconfirmed")):
+                self.assertEqual((await rpc(owner, "get_status"))["profile"], state)
+                for tool in ("get_affordability", "preview_scan"):
+                    self.assertEqual(await rpc(owner, tool), {"reason": state + "_profile"})
+            self.keys[A] = self.issue(A, (MARKET,))
+            self.assertIn("mcp/www_authenticate", (await rpc(A, "get_status"))["_meta"])
+            self.assertEqual(before, list(memory.iterdump()))

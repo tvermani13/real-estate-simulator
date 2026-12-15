@@ -43,8 +43,7 @@ have an authorized backend connection.
 ## Offline owner isolation
 
 `app.services.mcp_reads.ScopedReads` is a backend-only test boundary for the six initial reads.
-It takes an injected query-only SQLite connection. No web or MCP route instantiates it and the
-adapter image excludes it. The tests create temporary records for two platform owners, two
+It takes an injected query-only SQLite connection. The web application and standalone adapter exclude this service. The tests create temporary records for two platform owners, two
 workspaces and a legacy user. The grant determines the owner for every operation. A scoped join
 selects the parent search before disclosing a match. Property analysis additionally requires
 property-read consent. The service rechecks the token before releasing results.
@@ -99,7 +98,7 @@ Deployment still needs an authenticated, current membership and entitlement sour
 external key custody. Restoring an earlier snapshot with the same key could revive old
 consent. Invalidate the old key and require new consent on restore before any real rollout.
 
-The isolated marketplace demo returns static status with market access. The offline backend
+The isolated demo returns static status with market access. The offline backend
 requires both market and affordability scopes before reading any saved profile status.
 It distinguishes missing, unconfirmed, manual, synced and mixed inputs. Overrides are
 flagged separately. A future recording time invalidates that input and a source timestamp
@@ -110,3 +109,18 @@ return the exact issuer. The local client checks it before exchange. Tool-level
 insufficient-scope errors carry a resource metadata challenge with just the required
 permissions. See [OpenAI authentication guidance](https://developers.openai.com/plugins/build/auth).
 Use the actual private plugin's registered callback for a future hosted run.
+
+## Scoped protocol rehearsal
+
+The separate `mcp_rehearsal.create_rehearsal` factory accepts only an authorized,
+query-only in-memory SQLite connection. It has no entry point. Tests create records in
+a disposable database and exercise all six initial tools through the SDK's Streamable
+HTTP transport in process. The adapter image excludes the factory. The production web
+service does not mount it. No household data belongs in the test database.
+
+The outer result always labels the fixture as synthetic and personalized access as
+disabled. The inner status describes the example record's provenance. Market-only
+consent returns an OAuth challenge. Missing and unconfirmed profiles cannot use
+defaults. The authorization check and advertised permission list use the same function.
+Unknown and out-of-scope identifiers return the same error. The test compares both
+MCP content formats and the complete fixture contents before and after requests.
