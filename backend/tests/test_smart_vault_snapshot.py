@@ -21,6 +21,7 @@ class SmartVaultSnapshotSyncTests(unittest.TestCase):
             "database_path": settings.database_path,
             "smart_vault_url": settings.smart_vault_url,
             "smart_vault_api_token": settings.smart_vault_api_token,
+            "smart_vault_token_owner": settings.smart_vault_token_owner,
             "rate_limit_enabled": settings.rate_limit_enabled,
             "registration_enabled": settings.registration_enabled,
         }
@@ -38,6 +39,7 @@ class SmartVaultSnapshotSyncTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 201, resp.text)
         self.scope = Scope.legacy(resp.json()["user"]["id"])
+        settings.smart_vault_token_owner = f"legacy:{self.scope.user_id}"
 
     def tearDown(self) -> None:
         self.client_context.__exit__(None, None, None)
@@ -45,6 +47,37 @@ class SmartVaultSnapshotSyncTests(unittest.TestCase):
             setattr(settings, key, value)
         app.state.rate_limiter.reset()
         self.temporary_directory.cleanup()
+
+    def test_configured_credential_is_exclusive_to_the_bound_account(self):
+        status = "/api/profile/smart-vault-status"
+        sync = "/api/profile/sync-smart-vault"
+        owner = settings.smart_vault_token_owner
+        response = self.client.get(status)
+        self.assertTrue(response.json()["has_server_token"])
+        self.assertIn("no-store", response.headers["cache-control"])
+        fetch = AsyncMock(return_value={"snapshotId": "sample", "totals": {"liquidCash": 560}})
+        with patch("app.routes.product.fetch_financial_snapshot", new=fetch):
+            for value in (None, "", "legacy:", "legacy:*", f"platform:test:{self.scope.user_id}"):
+                settings.smart_vault_token_owner = value
+                self.assertFalse(self.client.get(status).json()["has_server_token"])
+                self.assertEqual(self.client.post(sync, json={}).status_code, 401)
+            settings.smart_vault_token_owner = owner
+            self.assertEqual(self.client.post(sync, json={"access_token": " "}).status_code, 401)
+            self.client.cookies.clear()
+            second = self.client.post("/api/auth/register", json={
+                "name": "Another", "email": "second@example.invalid", "password": "example12345",
+            })
+            self.assertEqual(second.status_code, 201)
+            self.assertFalse(self.client.get(status).json()["has_server_token"])
+            refused = self.client.post(sync, json={"user_id": self.scope.user_id, "owner": owner})
+            self.assertEqual(refused.status_code, 401)
+            fetch.assert_not_awaited()
+            one_time = self.client.post(sync, json={"access_token": "temporary-example"})
+            self.assertEqual(one_time.status_code, 200)
+            self.assertEqual(fetch.await_args.kwargs["access_token"], "temporary-example")
+            self.assertNotIn("temporary-example", one_time.text)
+            self.assertNotIn("owner-sv-token", one_time.text)
+            self.assertEqual(read_profile(self.scope).origins["liquid_cash"].source, "example")
 
     def test_sync_imports_balances_preserves_unknowns_and_honors_manual_overrides(self) -> None:
         snap1 = {

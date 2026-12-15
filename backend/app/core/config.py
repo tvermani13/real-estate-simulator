@@ -34,6 +34,7 @@ class Settings(BaseSettings):
 
     smart_vault_url: str | None = None
     smart_vault_api_token: str | None = None
+    smart_vault_token_owner: str | None = None
     smart_vault_timeout_seconds: float = 10.0
 
     fred_api_key: str | None = None

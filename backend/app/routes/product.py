@@ -157,13 +157,23 @@ def profile_provenance(principal: CurrentPrincipal, response: Response) -> dict:
     }
 
 
+def _vault_token_for(scope: Scope) -> str:
+    # Never infer a credential owner from the first account or a request field.
+    expected = ("platform" if scope.is_platform else "legacy", *scope.values())
+    configured = tuple((settings.smart_vault_token_owner or "").split(":"))
+    if not settings.smart_vault_url or not all(expected) or configured != expected:
+        return ""
+    return (settings.smart_vault_api_token or "").strip()
+
+
 @router.get("/profile/smart-vault-status")
-def smart_vault_status(principal: CurrentPrincipal) -> dict:
+def smart_vault_status(principal: CurrentPrincipal, response: Response) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
     profile = _profile_for(principal.scope)
     snap = profile.smart_vault_snapshot
     return {
         "configured": bool(settings.smart_vault_url),
-        "has_server_token": bool(settings.smart_vault_api_token),
+        "has_server_token": bool(_vault_token_for(principal.scope)),
         "last_snapshot_id": snap.snapshot_id if snap else None,
         "last_snapshot_as_of": snap.as_of if snap else None,
         "last_synced_at": snap.synced_at if snap else None,
@@ -181,7 +191,8 @@ async def sync_smart_vault_profile(
             detail="Smart Vault integration is not configured (set SMART_VAULT_URL). Manual entry remains available.",
         )
     req_body = req or SmartVaultSyncRequest()
-    token = (req_body.access_token or settings.smart_vault_api_token or "").strip()
+    token = (req_body.access_token.strip() if req_body.access_token is not None
+             else _vault_token_for(principal.scope))
     if not token:
         raise HTTPException(
             status_code=401,

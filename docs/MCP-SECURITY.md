@@ -40,6 +40,18 @@ Confirmation does not consent to sharing. Any future external result must be pro
 fields, with no raw balances, recipient addresses, imported records or tokens. The adapter does not yet
 have an authorized backend connection.
 
+### Web sync credential ownership
+
+The optional web sync credential now requires an exact `SMART_VAULT_TOKEN_OWNER`
+in addition to the backend URL and credential. Bind it to `legacy:<user_id>` for one
+legacy account or `platform:<workspace_id>:<owner_sub>` for one platform principal.
+Only the authenticated scope can select it. A missing or unmatched binding disables
+the server credential for that request, including in the status response. Existing
+installations using a shared credential must bind it to its actual owner before
+relying on one-click sync. Other users may supply their own one-time token in the
+ordinary profile UI. The operator must verify the upstream account before binding.
+Neither credential path is available through MCP.
+
 ## Offline owner isolation
 
 `app.services.mcp_reads.ScopedReads` is a backend-only test boundary for the six initial reads.
