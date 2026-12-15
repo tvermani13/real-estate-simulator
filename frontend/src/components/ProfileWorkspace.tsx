@@ -2,23 +2,43 @@
 
 import { useEffect, useState } from "react";
 
-import { api, type AffordabilityResponse, type FinancialProfile } from "@/lib/api";
+import {
+  api,
+  type AffordabilityResponse,
+  type FinancialProfile,
+  type SmartVaultStatus,
+} from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import { ErrorNotice, LoadingBlock, Panel, Pill, WorkspaceIntro } from "@/components/ProductUI";
 
-type NumericKey = { [K in keyof FinancialProfile]: FinancialProfile[K] extends number ? K : never }[keyof FinancialProfile];
+type NumericKey = {
+  [K in keyof FinancialProfile]-?: FinancialProfile[K] extends number ? K : never;
+}[keyof FinancialProfile];
 
 export function ProfileWorkspace() {
   const [profile, setProfile] = useState<FinancialProfile | null>(null);
   const [plan, setPlan] = useState<AffordabilityResponse | null>(null);
+  const [svStatus, setSvStatus] = useState<SmartVaultStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [preserveOverrides, setPreserveOverrides] = useState(true);
+  const [applyCashflow, setApplyCashflow] = useState(true);
+  const [oneTimeToken, setOneTimeToken] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([api.profile(), api.affordability()])
-      .then(([nextProfile, nextPlan]) => { setProfile(nextProfile); setPlan(nextPlan); })
+    Promise.all([
+      api.profile(),
+      api.affordability(),
+      api.smartVaultStatus().catch(() => null),
+    ])
+      .then(([nextProfile, nextPlan, nextSvStatus]) => {
+        setProfile(nextProfile);
+        setPlan(nextPlan);
+        setSvStatus(nextSvStatus);
+      })
       .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
       .finally(() => setLoading(false));
   }, []);
@@ -44,6 +64,37 @@ export function ProfileWorkspace() {
     }
   }
 
+  async function syncFromSmartVault() {
+    setSyncing(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await api.syncSmartVault({
+        preserve_overrides: preserveOverrides,
+        apply_cashflow: applyCashflow,
+        ...(oneTimeToken.trim() ? { access_token: oneTimeToken.trim() } : {}),
+      });
+      setProfile(res.profile);
+      setOneTimeToken("");
+      const [nextPlan, nextStatus] = await Promise.all([
+        api.affordability(),
+        api.smartVaultStatus().catch(() => svStatus),
+      ]);
+      setPlan(nextPlan);
+      setSvStatus(nextStatus);
+      const updatedCount = res.updated_fields.length;
+      const preservedCount = res.preserved_override_fields.length;
+      setMessage(
+        `Synced ${updatedCount} field${updatedCount === 1 ? "" : "s"} from Smart Vault (${res.snapshot_id})` +
+          (preservedCount > 0 ? `; preserved ${preservedCount} manual override${preservedCount === 1 ? "" : "s"}.` : "."),
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not sync from Smart Vault.");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   if (loading) return <LoadingBlock label="Loading your financial profile…" />;
   if (!profile) return <main className="mx-auto max-w-5xl px-4 py-10"><ErrorNotice>{error ?? "Profile unavailable"}</ErrorNotice></main>;
 
@@ -60,6 +111,90 @@ export function ProfileWorkspace() {
         <div className="space-y-6">
           {error ? <ErrorNotice>{error}</ErrorNotice> : null}
           {message ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
+
+          <Panel className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#2d6a4f]">Smart Vault Sync</span>
+                  <Pill tone={svStatus?.configured ? "green" : "neutral"}>
+                    {svStatus?.configured
+                      ? svStatus.has_server_token
+                        ? "Connected"
+                        : "Token required"
+                      : "Not configured"}
+                  </Pill>
+                </div>
+                <p className="mt-1 text-xs leading-5 text-slate-500">
+                  Pull USD cash, investments, retirement, liabilities, and 90-day cash flow from Smart Vault. Your manual edits stay protected when override preservation is checked.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void syncFromSmartVault()}
+                disabled={syncing || !svStatus?.configured || (!svStatus.has_server_token && !oneTimeToken.trim())}
+              >
+                {syncing ? "Syncing…" : "Sync from Smart Vault"}
+              </button>
+            </div>
+            <div className="space-y-3 px-5 py-4 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={preserveOverrides}
+                    onChange={(e) => setPreserveOverrides(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#2d6a4f] focus:ring-[#2d6a4f]"
+                  />
+                  <span>Preserve my manual overrides</span>
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={applyCashflow}
+                    onChange={(e) => setApplyCashflow(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#2d6a4f] focus:ring-[#2d6a4f]"
+                  />
+                  <span>Import 90-day income &amp; spend</span>
+                </label>
+              </div>
+
+              {svStatus?.configured && !svStatus.has_server_token ? (
+                <div className="max-w-md">
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    One-time Smart Vault bearer token (never stored in browser)
+                  </label>
+                  <input
+                    type="password"
+                    value={oneTimeToken}
+                    onChange={(e) => setOneTimeToken(e.target.value)}
+                    placeholder="Paste Smart Vault access token…"
+                    className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-900 focus:border-[#2d6a4f] focus:outline-none"
+                  />
+                </div>
+              ) : null}
+
+              {profile.smart_vault_snapshot ? (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                  <span className="font-semibold text-slate-800">
+                    Snapshot <code className="font-mono">{profile.smart_vault_snapshot.snapshot_id}</code>
+                  </span>
+                  <span>· as of {new Date(profile.smart_vault_snapshot.as_of).toLocaleDateString("en-US")}</span>
+                  {profile.smart_vault_snapshot.overridden_fields.length > 0 ? (
+                    <Pill tone="neutral">
+                      {profile.smart_vault_snapshot.overridden_fields.length} manual override
+                      {profile.smart_vault_snapshot.overridden_fields.length === 1 ? "" : "s"}
+                    </Pill>
+                  ) : null}
+                </div>
+              ) : !svStatus?.configured ? (
+                <p className="text-[11px] text-slate-400">
+                  Set <code className="font-mono">SMART_VAULT_URL</code> on the Hearthline backend to enable one-click sync. Manual entry always works offline.
+                </p>
+              ) : null}
+            </div>
+          </Panel>
 
           <FormSection index="01" title="Income and monthly obligations" description="Use gross income for lender-style debt ratios and take-home income for your practical comfort limit.">
             <MoneyInput label="Annual gross household income" value={profile.annual_gross_income} onChange={(value) => updateNumber("annual_gross_income", value)} />
