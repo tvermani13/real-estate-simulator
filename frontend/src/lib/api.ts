@@ -61,7 +61,42 @@ export type AcquisitionRun = {id:string;search_id:string;scanned_at:string;statu
 export type MacroResponse = {
   sofr: { series_id: string; date: string | null; value: number | null };
   effr: { series_id: string; date: string | null; value: number | null };
-  source: "fred" | "fallback";
+  source: "market_hub" | "fred" | "fallback";
+};
+
+export type SmartVaultSnapshotProvenance = {
+  snapshot_id: string;
+  contract_version: string;
+  as_of: string;
+  currency: string;
+  synced_at: string;
+  unknown_fields: string[];
+  overridden_fields: string[];
+  imported_values: Record<string, number>;
+  coverage: Record<string, unknown>;
+};
+
+export type SmartVaultStatus = {
+  configured: boolean;
+  has_server_token: boolean;
+  last_snapshot_id: string | null;
+  last_snapshot_as_of: string | null;
+  last_synced_at: string | null;
+};
+
+export type SmartVaultSyncRequest = {
+  access_token?: string | null;
+  preserve_overrides?: boolean;
+  apply_cashflow?: boolean;
+};
+
+export type SmartVaultSyncResponse = {
+  profile: FinancialProfile;
+  snapshot_id: string;
+  as_of: string;
+  updated_fields: string[];
+  preserved_override_fields: string[];
+  unknown_fields: string[];
 };
 
 export type ScenarioARequest = {
@@ -205,6 +240,7 @@ export type FinancialProfile = {
   min_dscr: number;
   min_cash_on_cash: number;
   min_monthly_cashflow: number;
+  smart_vault_snapshot?: SmartVaultSnapshotProvenance | null;
 };
 
 export type PurchaseRange = {
@@ -357,6 +393,9 @@ export const api = {
   profile: () => apiFetch<FinancialProfile>("/api/profile", { method: "GET" }),
   saveProfile: (body: FinancialProfile) =>
     apiFetch<FinancialProfile>("/api/profile", { method: "PUT", body: JSON.stringify(body) }),
+  smartVaultStatus: () => apiFetch<SmartVaultStatus>("/api/profile/smart-vault-status", { method: "GET" }),
+  syncSmartVault: (body: SmartVaultSyncRequest = {}) =>
+    apiFetch<SmartVaultSyncResponse>("/api/profile/sync-smart-vault", { method: "POST", body: JSON.stringify(body) }),
   affordability: () => apiFetch<AffordabilityResponse>("/api/affordability", { method: "GET" }),
   providerStatus: () => apiFetch<ProviderStatus>("/api/property-provider", { method: "GET" }),
   searches: () => apiFetch<SavedSearch[]>("/api/searches", { method: "GET" }),
