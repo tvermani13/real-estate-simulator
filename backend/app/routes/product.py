@@ -23,6 +23,7 @@ from app.core.database import connection, json_dumps, json_loads
 from app.core.scope import Scope
 from app.engine.affordability import calculate_affordability
 from app.engine.property_matcher import analyze_property
+from app.engine.smart_vault import apply_snapshot_to_profile, fetch_financial_snapshot
 from app.routes.product_models import (
     AffordabilityResponse,
     AuthResponse,
@@ -36,6 +37,8 @@ from app.routes.product_models import (
     SavedSimulationCreate,
     SavedSimulationOut,
     ScanResponse,
+    SmartVaultSyncRequest,
+    SmartVaultSyncResponse,
     UserOut,
 )
 from app.services.notifications import send_match_email
@@ -159,6 +162,67 @@ def get_profile(principal: CurrentPrincipal) -> FinancialProfile:
 def put_profile(profile: FinancialProfile, principal: CurrentPrincipal) -> FinancialProfile:
     _save_profile(principal.scope, profile)
     return profile
+
+
+@router.get("/profile/smart-vault-status")
+def smart_vault_status(principal: CurrentPrincipal) -> dict:
+    profile = _profile_for(principal.scope)
+    snap = profile.smart_vault_snapshot
+    return {
+        "configured": bool(settings.smart_vault_url),
+        "has_server_token": bool(settings.smart_vault_api_token),
+        "last_snapshot_id": snap.snapshot_id if snap else None,
+        "last_snapshot_as_of": snap.as_of if snap else None,
+        "last_synced_at": snap.synced_at if snap else None,
+    }
+
+
+@router.post("/profile/sync-smart-vault", response_model=SmartVaultSyncResponse)
+async def sync_smart_vault_profile(
+    principal: CurrentPrincipal,
+    req: SmartVaultSyncRequest | None = None,
+) -> SmartVaultSyncResponse:
+    if not settings.smart_vault_url:
+        raise HTTPException(
+            status_code=503,
+            detail="Smart Vault integration is not configured (set SMART_VAULT_URL). Manual entry remains available.",
+        )
+    req_body = req or SmartVaultSyncRequest()
+    token = (req_body.access_token or settings.smart_vault_api_token or "").strip()
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="A Smart Vault access token is required to sync balances.",
+        )
+    try:
+        snapshot = await fetch_financial_snapshot(
+            base_url=settings.smart_vault_url,
+            access_token=token,
+            timeout_seconds=settings.smart_vault_timeout_seconds,
+        )
+    except Exception as exc:
+        logger.warning("Smart Vault snapshot sync failed: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to fetch FinancialSnapshot from Smart Vault.",
+        ) from exc
+
+    current = _profile_for(principal.scope)
+    updated_profile, updated_fields, preserved_overrides, unknown_fields = apply_snapshot_to_profile(
+        current,
+        snapshot,
+        preserve_overrides=req_body.preserve_overrides,
+        apply_cashflow=req_body.apply_cashflow,
+    )
+    _save_profile(principal.scope, updated_profile)
+    return SmartVaultSyncResponse(
+        profile=updated_profile,
+        snapshot_id=str(snapshot["snapshotId"]),
+        as_of=str(snapshot.get("asOf", "")),
+        updated_fields=updated_fields,
+        preserved_override_fields=preserved_overrides,
+        unknown_fields=unknown_fields,
+    )
 
 
 @router.get("/affordability", response_model=AffordabilityResponse)

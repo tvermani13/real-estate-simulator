@@ -1,0 +1,16 @@
+# Optional Compose overlay connecting Hearthline's backend container directly to
+# standalone Market Hub 2.0 over Docker's private bridge network (zero host port exposure).
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.markethub.yml up -d --build backend
+services:
+  backend:
+    environment:
+      MARKET_HUB_URL: http://market-hub:4010
+    networks:
+      - default
+      - market_hub
+
+networks:
+  market_hub:
+    external: true
+    name: market-hub_default

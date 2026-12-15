@@ -50,6 +50,33 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
 
 
+class SmartVaultSnapshotProvenance(BaseModel):
+    snapshot_id: str
+    contract_version: str
+    as_of: str
+    currency: str = "USD"
+    synced_at: str
+    unknown_fields: list[str] = Field(default_factory=list)
+    overridden_fields: list[str] = Field(default_factory=list)
+    imported_values: dict[str, float] = Field(default_factory=dict)
+    coverage: dict[str, object] = Field(default_factory=dict)
+
+
+class SmartVaultSyncRequest(BaseModel):
+    access_token: str | None = Field(default=None, max_length=4096)
+    preserve_overrides: bool = True
+    apply_cashflow: bool = True
+
+
+class SmartVaultSyncResponse(BaseModel):
+    profile: "FinancialProfile"
+    snapshot_id: str
+    as_of: str
+    updated_fields: list[str]
+    preserved_override_fields: list[str]
+    unknown_fields: list[str]
+
+
 class FinancialProfile(BaseModel):
     annual_gross_income: float = Field(180_000, ge=0, le=100_000_000)
     monthly_take_home_income: float = Field(10_500, ge=0, le=10_000_000)
@@ -78,6 +105,7 @@ class FinancialProfile(BaseModel):
     min_dscr: float = Field(1.20, ge=0, le=5)
     min_cash_on_cash: float = Field(0.06, ge=-1, le=2)
     min_monthly_cashflow: float = Field(200, ge=-100_000, le=1_000_000)
+    smart_vault_snapshot: SmartVaultSnapshotProvenance | None = None
 
 
 class PurchaseRange(BaseModel):
