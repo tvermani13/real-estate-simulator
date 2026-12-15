@@ -94,3 +94,22 @@ client runs doctor and outbound polling. This mode needs separate hosted verific
 To terminate early, run `systemctl --user stop "$tag"`. Check the journal and confirm the two test
 containers, test bridge and temporary tags are absent. Expiry stops local polling. It cannot
 revoke a Platform credential or remove a ChatGPT plugin. Retire those separately.
+
+## Hosted preflight on December 15, 2026 ET
+
+The ARM64 client image opened a certificate-verified TLS 1.3 connection from an isolated
+DGX bridge to the OpenAI API. A credential-free request to the tunnels endpoint returned
+HTTP 401. The test bridge, client and test image were removed. This establishes DNS, routing
+and TLS reachability only. It does not establish runtime authorization or successful polling.
+
+The Platform UI accepted a dedicated temporary tunnel and retained the selected Personal
+organization and one linked workspace. The signed-in ChatGPT plugin form offered Tunnel
+and the matching identifier was entered. The restricted-key preview showed that selecting
+Use under Tunnels selects Read as well. No credential was issued during this preflight.
+The plugin form was left unsubmitted pending the restricted credential and client readiness.
+
+The bounded offline launcher also passed discovery, all three calls, rejection of owner IDs
+and automatic shutdown on the Mac using an ARM64 image built from `da75beb`. This demo
+build omitted the extended scenarios, account, browser verifier and database modules.
+A hosted run still needs a positive doctor result, ready client, plugin discovery, fresh
+ChatGPT tool call, shutdown and retirement of the temporary Platform resources.
