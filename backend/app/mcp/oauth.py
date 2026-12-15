@@ -8,7 +8,15 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from app.mcp.authorization import Authority, Denied, SCOPES
+from app.mcp.authorization import Authority, BUDGET, Denied, MARKET, PROPERTIES, SCAN, SCOPES, SIMULATE
+
+DESCRIPTIONS = {
+    MARKET: "Read provider status and sample interest rates",
+    BUDGET: "Calculate buying ranges and monthly budgets for the example profile",
+    PROPERTIES: "Read example saved searches and historical matches",
+    SCAN: "Preview example listings without saving changes or notifying anyone",
+    SIMULATE: "Compare example acquisition, financing and risk scenarios",
+}
 
 NO_STORE = {
     "Cache-Control": "no-store", "Pragma": "no-cache", "Referrer-Policy": "no-referrer",
@@ -74,8 +82,7 @@ class ProtectedMCP:
         await self.app(scope, receive, send)
 
 
-def routes(authority: Authority, browser_owner) -> list[Route]:
-    """browser_owner must resolve a verified signed-in principal on both consent requests."""
+def resource_routes(authority: Authority) -> list[Route]:
     reg = authority.registration
 
     async def resource(_):
@@ -83,6 +90,52 @@ def routes(authority: Authority, browser_owner) -> list[Route]:
             "resource": reg.resource, "authorization_servers": [reg.issuer],
             "scopes_supported": sorted(SCOPES), "bearer_methods_supported": ["header"],
         })
+
+    return [
+        Route("/.well-known/oauth-protected-resource", resource),
+        Route("/.well-known/oauth-protected-resource/mcp", resource),
+    ]
+
+
+def issuer_routes(authority: Authority, browser_owner) -> list[Route]:
+    """Expose on the issuer only. Resolve a verified browser identity on every decision."""
+    reg = authority.registration
+    if browser_owner is None or urlsplit(reg.issuer).path:
+        raise ValueError("A verified browser owner and issuer origin are required")
+
+    def principal(request: Request):
+        if (request.headers.getlist("host") != [urlsplit(reg.issuer).netloc]
+                or request.url.scheme != urlsplit(reg.issuer).scheme
+                or "authorization" in request.headers
+                or request.method not in {"GET", "POST"}
+                or (request.method == "POST" and request.headers.getlist("origin") != [reg.issuer])):
+            raise Denied
+        return browser_owner(request)
+
+    async def connections(request: Request):
+        try:
+            owner = principal(request)
+            if request.url.query:
+                raise Denied
+            if request.method == "POST":
+                params = await form(request, {"nonce"})
+                authority.disconnect(owner, params.get("nonce", ""))
+                return RedirectResponse("/connections", status_code=303, headers=NO_STORE)
+            review = authority.review(owner)
+            if not review:
+                return HTMLResponse("<h1>No active Hearthline demo connection</h1>", headers=NO_STORE)
+            scopes, nonce = review
+            permissions = "".join(f"<li>{html.escape(scope)}</li>" for scope in scopes)
+            return HTMLResponse(
+                f"<h1>Hearthline demo connection</h1><p>{html.escape(reg.client_id)}</p>"
+                f"<ul>{permissions}</ul>"
+                "<p>Disconnect to stop future requests. Previous ChatGPT responses will remain.</p>"
+                '<form method="post" action="/connections">'
+                f'<input type="hidden" name="nonce" value="{nonce}">'
+                '<button type="submit">Disconnect</button></form>', headers=NO_STORE,
+            )
+        except Denied:
+            return invalid()
 
     async def metadata(_):
         return JSONResponse({
@@ -98,9 +151,7 @@ def routes(authority: Authority, browser_owner) -> list[Route]:
 
     async def consent(request: Request):
         try:
-            if "authorization" in request.headers:
-                raise Denied
-            owner = browser_owner(request)
+            owner = principal(request)
             if request.method == "GET":
                 if len(request.url.query) > 4096:
                     raise Denied
@@ -109,10 +160,14 @@ def routes(authority: Authority, browser_owner) -> list[Route]:
                     "state", "code_challenge", "code_challenge_method",
                 })
                 nonce = authority.begin(owner, params)
-                scopes = html.escape(params["scope"])
+                scopes = "".join(
+                    f"<li>{DESCRIPTIONS[name]} <code>{html.escape(name)}</code></li>"
+                    for name in sorted(set(params["scope"].split()))
+                )
                 return HTMLResponse(
                     f"<h1>Connect {html.escape(reg.client_id)} to the Hearthline demo?</h1>"
-                    f"<p>Requested permissions</p><p>{scopes}</p>"
+                    f"<p>Requested permissions</p><ul>{scopes}</ul>"
+                    "<p>Access lasts up to eight hours. You can disconnect under Connections.</p>"
                     "<p>ChatGPT can receive synthetic results only. No household data or writes.</p>"
                     '<form method="post" action="/authorize">'
                     f'<input type="hidden" name="nonce" value="{nonce}">'
@@ -120,8 +175,6 @@ def routes(authority: Authority, browser_owner) -> list[Route]:
                     '<button name="decision" value="allow">Allow examples</button></form>',
                     headers=NO_STORE,
                 )
-            if request.headers.getlist("origin") != [reg.issuer]:
-                raise Denied
             params = await form(request, {"nonce", "decision"})
             if params.get("decision") not in {"allow", "deny"}:
                 raise Denied
@@ -134,7 +187,7 @@ def routes(authority: Authority, browser_owner) -> list[Route]:
 
     async def token(request: Request):
         try:
-            if "authorization" in request.headers:
+            if "authorization" in request.headers or "x-platform-context" in request.headers:
                 raise Denied
             params = await form(request, {
                 "client_id", "grant_type", "resource", "redirect_uri", "code", "code_verifier",
@@ -146,6 +199,8 @@ def routes(authority: Authority, browser_owner) -> list[Route]:
 
     async def revoke(request: Request):
         try:
+            if "authorization" in request.headers or "x-platform-context" in request.headers:
+                raise Denied
             params = await form(request, {"client_id", "token", "token_type_hint"})
             if params.get("client_id") != reg.client_id or not params.get("token"):
                 raise Denied
@@ -155,9 +210,8 @@ def routes(authority: Authority, browser_owner) -> list[Route]:
             return invalid()
 
     return [
-        Route("/.well-known/oauth-protected-resource", resource),
-        Route("/.well-known/oauth-protected-resource/mcp", resource),
         Route("/.well-known/oauth-authorization-server", metadata),
+        Route("/connections", connections, methods=["GET", "POST"]),
         Route("/authorize", consent, methods=["GET", "POST"]),
         Route("/token", token, methods=["POST"]),
         Route("/revoke", revoke, methods=["POST"]),

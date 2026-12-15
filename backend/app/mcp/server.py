@@ -108,6 +108,10 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
     try:
         result = await handler(parsed) if parsed is not None else await handler()
         payload = model.model_validate(result).model_dump(mode="json")
+        if authority is not None:
+            authority.authorize(oauth.bearer(request))
+    except Denied:
+        return error("Authorization required.")
     except Exception:
         # The SDK would otherwise include exception text in the tool result.
         audit.warning("Synthetic calculation failed for %s", name)
@@ -116,7 +120,7 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
     return payload
 
 
-def create_app(*, authority: Authority | None = None, browser_owner=None) -> Starlette:
+def create_app(*, authority: Authority | None = None) -> Starlette:
     manager = StreamableHTTPSessionManager(
         app=server,
         stateless=True,
@@ -133,9 +137,7 @@ def create_app(*, authority: Authority | None = None, browser_owner=None) -> Sta
     endpoint = StreamableHTTPASGIApp(manager)
     routes = []
     if authority is not None:
-        if browser_owner is None:
-            raise ValueError("OAuth requires a verified browser owner")
-        routes.extend(oauth.routes(authority, browser_owner))
+        routes.extend(oauth.resource_routes(authority))
         endpoint = oauth.ProtectedMCP(endpoint, authority)
     routes.append(Route("/mcp", endpoint=endpoint))
     return Starlette(routes=routes, lifespan=lifespan)

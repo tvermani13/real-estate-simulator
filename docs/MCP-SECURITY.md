@@ -6,9 +6,11 @@ Both OAuth test mode and the uncredentialed demo return examples. Neither can se
 
 ## Consent rehearsal
 
-The local test server registers one public client with an exact redirect and resource. An authenticated
-browser principal must be supplied independently on both the consent page and form submission. The test
-harness supplies an artificial identity. The form uses a one-time owner-bound nonce and checks Origin.
+The test issuer registers one public client with an exact redirect and resource. An authenticated
+browser principal must be supplied independently on both the consent page and form submission. The socket
+smoke test supplies an artificial identity and runs the issuer and MCP resource on separate
+loopback ports. The local proxy must preserve the 401 challenge and resource metadata URL.
+Only the resource listener runs behind the test proxy. The form uses a one-time owner-bound nonce and checks Origin.
 The adapter verifies S256, client, redirect, resource and expiration. Opaque access and refresh tokens
 are looked up by digest. Codes last 60 seconds, access lasts at most five minutes and consent lasts at
 most eight hours. Refresh rotates both credentials. A replay invalidates that family. Revoking either
@@ -17,7 +19,8 @@ credential cancels the owner's grant and pending flows. Starting another session
 
 The in-memory authority belongs to one event loop and loses grants when restarted. Do not deploy it
 as a shared issuer. The production identity provider, current membership check, durable consent and
-revocation UI, browser reachability and registered ChatGPT callback remain release gates. The browser
+revocation across restarts, external browser reachability and a registered ChatGPT callback remain
+release gates. The browser
 session is for consent only. The MCP endpoint accepts only an authorized bearer in protected mode.
 A platform header at the MCP resource is rejected. Authorization cannot fall back to a session cookie.
 See [OpenAI plugin authentication](https://developers.openai.com/plugins/build/auth) and
@@ -62,3 +65,18 @@ freshness. Missing dates on older rows remain unknown. The offline status projec
 the oldest verified source time across synced primary inputs only when all of them have one.
 It reports no source time for an unconfirmed or manual-only profile. Snapshot timestamps say
 nothing about whether the upstream connection is still active.
+
+## Browser consent and disconnect
+
+`app.services.mcp_consent.create_issuer` builds a separate test issuer. It calls Hearthline's
+session and platform context verifier for each consent and disconnect request. Tests use
+disposable users and an ephemeral signing key. Signed context verification takes priority over a
+legacy cookie. A denied context ends the decision. Browser bearer headers are refused. Neither
+`app.main` nor the standalone MCP listener mounts the issuer. The Docker adapter excludes the
+browser verifier. Keep that separation when selecting a reachable issuer.
+
+The authenticated `/connections` page displays only the current client's permissions and can
+withdraw the current grant. A disconnect form expires in five minutes or at grant expiry, whichever
+comes first. The form cannot revoke another owner's session or a replacement grant. Disconnect
+removes access, refresh and pending approvals, and does not erase previous ChatGPT responses.
+The resource checks the grant again before returning results. No profile is reachable in this flow.

@@ -93,6 +93,8 @@ class Grant:
     access_expires: float = 0
     refresh: bytes = b""
     used: set[bytes] = field(default_factory=set)
+    disconnect: bytes = b""
+    disconnect_expires: float = 0
 
 
 def digest(value: str) -> bytes:
@@ -229,6 +231,29 @@ class Authority:
                 raise QuotaExceeded
             times.append(now)
         return grant.owner
+
+    def review(self, owner: Scope) -> tuple[list[str], str] | None:
+        """Issue one short-lived disconnect form for this exact grant."""
+        self._prune()
+        grant = self.grants.get(owner)
+        if not grant:
+            return None
+        if grant.registration != self.registration or not self.active_owner(owner):
+            self.revoke_owner(owner)
+            raise Denied
+        nonce = secrets.token_urlsafe(32)
+        grant.disconnect = digest(nonce)
+        grant.disconnect_expires = min(grant.expires, self.clock() + 300)
+        return sorted(grant.scopes), nonce
+
+    def disconnect(self, owner: Scope, nonce: str) -> None:
+        self._prune()
+        grant = self.grants.get(owner)
+        if (not grant or grant.registration != self.registration
+                or self.clock() >= grant.disconnect_expires
+                or not compare_digest(grant.disconnect, digest(nonce))):
+            raise Denied
+        self.revoke_owner(owner)
 
     def revoke_owner(self, owner: Scope) -> None:
         self.grants.pop(owner, None)

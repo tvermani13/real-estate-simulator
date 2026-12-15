@@ -8,16 +8,19 @@ import secrets
 import socket
 import sys
 import tempfile
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import uvicorn
+from starlette.applications import Starlette
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from app.core.scope import Scope
 from app.mcp.authorization import Authority, PERMISSIONS, SCOPES, Registration, s256
+from app.mcp.oauth import issuer_routes
 from app.mcp.server import HOST, configure_logging, create_app
 
 
@@ -64,6 +67,12 @@ async def tunnel_check(binary: str, url: str, access: str | None) -> None:
             async with httpx.AsyncClient(trust_env=False) as client:
                 ready = await client.get(info["health_url"])
                 ready.raise_for_status()
+                if access:
+                    denied = await client.post(info["mcp_url"], json={
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {},
+                    }, headers={"Accept": "application/json, text/event-stream"})
+                    if denied.status_code != 401 or "resource_metadata" not in denied.headers.get("www-authenticate", ""):
+                        raise RuntimeError(f"Proxy did not pass the bearer challenge ({denied.status_code})")
             await check(info["mcp_url"], access)
         finally:
             if proxy.returncode is None:
@@ -81,10 +90,19 @@ async def consent_and_rotate(reg: Registration) -> str:
     verifier = secrets.token_urlsafe(48)
     state = secrets.token_urlsafe(24)
     async with httpx.AsyncClient(base_url=reg.issuer, trust_env=False, follow_redirects=False) as client:
-        challenge = await client.post("/mcp", json={})
+        challenge = await client.post(reg.resource, json={})
         if challenge.status_code != 401 or "resource_metadata" not in challenge.headers["www-authenticate"]:
             raise RuntimeError("Missing bearer challenge")
-        resource = (await client.get("/.well-known/oauth-protected-resource")).json()
+        discovery = re.search(r'resource_metadata="([^"]+)"', challenge.headers["www-authenticate"])
+        if not discovery or discovery[1] != reg.resource.removesuffix("/mcp") + "/.well-known/oauth-protected-resource":
+            raise RuntimeError("Unexpected resource metadata URL")
+        resource = (await client.get(discovery[1])).json()
+        if resource["authorization_servers"] != [reg.issuer]:
+            raise RuntimeError("Unexpected authorization server")
+        if (await client.get(reg.resource.removesuffix("/mcp") + "/authorize")).status_code != 404:
+            raise RuntimeError("Issuer leaked onto the resource listener")
+        if (await client.post("/mcp")).status_code != 404:
+            raise RuntimeError("MCP leaked onto the issuer listener")
         metadata = (await client.get("/.well-known/oauth-authorization-server")).json()
         if resource["resource"] != reg.resource or metadata["issuer"] != reg.issuer:
             raise RuntimeError("Discovery binding mismatch")
@@ -109,41 +127,53 @@ async def consent_and_rotate(reg: Registration) -> str:
         rotated = (await client.post("/token", data={
             **common, "grant_type": "refresh_token", "refresh_token": first["refresh_token"],
         })).json()
-        stale = await client.post("/mcp", headers={"Authorization": "Bearer " + first["access_token"]})
+        stale = await client.post(reg.resource, headers={"Authorization": "Bearer " + first["access_token"]})
         if stale.status_code != 401 or rotated["refresh_token"] == first["refresh_token"]:
             raise RuntimeError("Token rotation failed")
         print("OAuth discovery, synthetic consent, PKCE and refresh passed")
         return rotated["access_token"]
 
 
+@asynccontextmanager
+async def listener(app, sock):
+    config = uvicorn.Config(app, log_level="error", access_log=False, proxy_headers=False)
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    try:
+        while not server.started:
+            if task.done():
+                await task
+                raise RuntimeError("Loopback listener failed to start")
+            await asyncio.sleep(0.01)
+        yield
+    finally:
+        server.should_exit = True
+        await task
+
+
 async def exercise(protected: bool) -> None:
-    with socket.socket() as sock:
-        sock.bind((HOST, 0))
-        origin = f"http://{HOST}:{sock.getsockname()[1]}"
-        reg = Registration(origin, origin + "/mcp", "synthetic", origin + "/test-callback")
-        owner = Scope.legacy("synthetic-only")
-        authority = Authority(reg, lambda subject: subject == owner) if protected else None
-        app = create_app(authority=authority, browser_owner=lambda _: owner)
-        config = uvicorn.Config(app, log_level="error", access_log=False, proxy_headers=False)
-        server = uvicorn.Server(config)
-        task = asyncio.create_task(server.serve(sockets=[sock]))
-        try:
-            async with asyncio.timeout(30):
-                while not server.started:
-                    if task.done():
-                        await task
-                        raise RuntimeError("Local MCP startup failed")
-                    await asyncio.sleep(0.01)
-                access = await consent_and_rotate(reg) if protected else None
-                url = reg.resource
-                await check(url, access)
-                if binary := os.environ.get("HEARTHLINE_TEST_TUNNEL_CLIENT"):
-                    await tunnel_check(binary, url, access)
-                    # The adapter must survive disconnecting the tunnel.
-                    await check(url, access, reconnect=True)
-        finally:
-            server.should_exit = True
-            await task
+    async with asyncio.timeout(40), AsyncExitStack() as stack:
+        resource = stack.enter_context(socket.socket())
+        resource.bind((HOST, 0))
+        url = f"http://{HOST}:{resource.getsockname()[1]}/mcp"
+        authority = access = None
+        if protected:
+            issuer = stack.enter_context(socket.socket())
+            issuer.bind((HOST, 0))
+            origin = f"http://{HOST}:{issuer.getsockname()[1]}"
+            reg = Registration(origin, url, "synthetic", origin + "/test-callback")
+            owner = Scope.legacy("synthetic-only")
+            authority = Authority(reg, lambda subject: subject == owner)
+            web = Starlette(routes=issuer_routes(authority, lambda _: owner))
+            await stack.enter_async_context(listener(web, issuer))
+        await stack.enter_async_context(listener(create_app(authority=authority), resource))
+        if protected:
+            access = await consent_and_rotate(reg)
+        await check(url, access)
+        if binary := os.environ.get("HEARTHLINE_TEST_TUNNEL_CLIENT"):
+            await tunnel_check(binary, url, access)
+            await check(url, access, reconnect=True)
+
 
 async def main() -> None:
     configure_logging()

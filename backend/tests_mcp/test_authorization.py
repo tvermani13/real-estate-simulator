@@ -13,6 +13,7 @@ from app.core.scope import Scope
 from app.mcp.authorization import (
     ACCESS_TTL, BUDGET, CODE_TTL, GRANT_TTL, MARKET, SCAN, SCOPES, PERMISSIONS, Authority, Denied, Registration, s256,
 )
+from app.mcp.oauth import issuer_routes
 from app.mcp.server import create_app
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -30,8 +31,11 @@ class OAuthTests(unittest.TestCase):
         self.owner = A
         self.active = {A, B, C, LEGACY}
         self.auth = Authority(REG, self.active.__contains__, clock=lambda: self.now, limit=2)
+        # Unit tests share one origin. Browser integration tests and smoke use two listeners.
+        combined = create_app(authority=self.auth)
+        combined.routes.extend(issuer_routes(self.auth, lambda _: self.owner))
         self.client = self.enterContext(TestClient(
-            create_app(authority=self.auth, browser_owner=lambda _: self.owner),
+            combined,
             base_url=ORIGIN, follow_redirects=False, headers=HEADERS,
         ))
         self.verifier = secrets.token_urlsafe(48)
