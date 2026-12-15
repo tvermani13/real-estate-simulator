@@ -90,8 +90,8 @@ three synthetic tools and a new ChatGPT conversation. The isolated service was s
 and ordinary web readiness remained healthy. See the [runbook](MCP-RUNBOOK.md) for evidence.
 
 The three static examples ran without user authentication. The local protected tests
-use the official client with an in-memory queue. Hosted OAuth, the optional deployment
-overlay and its rollback still require separate acceptance. Complete the
+use the official client with an in-memory queue. The local Compose rollback retained one authenticated
+web session throughout. Hosted OAuth and the production overlay still require separate acceptance. Complete the
 [authorization and profile checks](MCP-SECURITY.md) with a reachable issuer and synthetic
 accounts before considering household access. The 120-second hosted deadline includes
 queue time. Keep credentials outside deployment sync.

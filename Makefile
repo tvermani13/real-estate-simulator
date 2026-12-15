@@ -2,7 +2,7 @@ PYTHON ?= .venv/bin/python
 COMPOSE_ENV ?= $(if $(wildcard infra/.env),infra/.env,infra/.env.example)
 COMPOSE := docker compose --env-file $(COMPOSE_ENV) -f infra/docker-compose.yml
 
-.PHONY: smoke-mcp-compose smoke-tunnel test-mcp smoke-mcp smoke-platform upgrade-rehearsal bootstrap test lint typecheck build audit verify compose-config compose-build stack-up stack-down stack-logs smoke backup scan scan-str
+.PHONY: smoke-mcp-rollback smoke-mcp-compose smoke-tunnel test-mcp smoke-mcp smoke-platform upgrade-rehearsal bootstrap test lint typecheck build audit verify compose-config compose-build stack-up stack-down stack-logs smoke backup scan scan-str
 
 bootstrap:
 	python3 -m venv .venv
@@ -25,6 +25,9 @@ smoke-mcp:
 
 smoke-tunnel: .venv/bin/tunnel-client
 	HEARTHLINE_TEST_TUNNEL_CLIENT=$< PYTHONPATH=backend $(PYTHON) scripts/smoke_mcp.py
+
+smoke-mcp-rollback:
+	python3 scripts/smoke_mcp_rollback.py
 
 smoke-mcp-compose:
 	bash scripts/smoke_mcp_compose.sh

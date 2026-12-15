@@ -11,6 +11,18 @@ The local queue cannot prove [hosted tunnel](https://developers.openai.com/api/d
 permissions, browser reachability, or a ChatGPT invocation. Record those separately. Treat even derived
 results as disclosures to ChatGPT. No household data is allowed in this demo.
 
+## Web continuity test
+
+Run `make smoke-mcp-rollback` on a local Docker host. It creates a uniquely named project,
+disables the backend env file, mounts a temporary memory filesystem for SQLite and assigns a
+random loopback port to the gateway. One disposable session reads its own profile before,
+during and after the offline overlay. The script checks the original three web container IDs,
+the home page, readiness and identity. Requests for MCP paths on the gateway must return
+404. The script removes only its own test project and image tags.
+
+On December 15, 2026 ET this passed locally with the official development proxy. It did not
+exercise production traffic, Tailscale, Market Hub, a real issuer or any live account.
+
 ## Optional DGX overlay
 
 A production change requires separate authorization. Only use a dedicated synthetic tunnel, a restricted
