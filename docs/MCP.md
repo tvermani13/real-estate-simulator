@@ -82,12 +82,16 @@ engines as the web app. The shared preview service only fetches and ranks. The s
 its lease, ownership check inside the write transaction, match updates, timestamps and legacy alerts.
 The adapter explicitly constructs the demo provider regardless of the web app's configuration.
 
-## Remaining hosted acceptance
+## Hosted acceptance
 
-1. Verify Platform tunnel permissions and ChatGPT workspace association independently. Rehearse
-   discovery and all three synthetic calls in a fresh conversation. Test disconnect and ordinary
-   web access. The local smoke check does not exercise the [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
-   The hosted 120-second deadline includes queue time. Keep runtime credentials outside deployment sync.
-2. Complete the [authorization and profile checks](MCP-SECURITY.md) with real identity infrastructure
-   and synthetic accounts. Test the [optional overlay and its rollback](MCP-RUNBOOK.md) separately.
-   Local tests use the official client with an in-memory queue. Hosted ChatGPT acceptance is outstanding.
+A temporary DGX rehearsal on December 15, 2026 verified workspace association, the
+[Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels),
+three synthetic tools and a new ChatGPT conversation. The isolated service was stopped
+and ordinary web readiness remained healthy. See the [runbook](MCP-RUNBOOK.md) for evidence.
+
+The three static examples ran without user authentication. The local protected tests
+use the official client with an in-memory queue. Hosted OAuth, the optional deployment
+overlay and its rollback still require separate acceptance. Complete the
+[authorization and profile checks](MCP-SECURITY.md) with a reachable issuer and synthetic
+accounts before considering household access. The 120-second hosted deadline includes
+queue time. Keep credentials outside deployment sync.

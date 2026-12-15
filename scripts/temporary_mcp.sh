@@ -100,7 +100,7 @@ else
       done
       test -s /tmp/runtime-key || exit 70
       set -- --control-plane.api-key=file:/tmp/runtime-key --mcp.server-url=http://127.0.0.1:8765/mcp \
-        --mcp.oauth-discovery=disabled --health.listen-addr=127.0.0.1:8080 --log.level=warn
+        --mcp.oauth-discovery=disabled --health.listen-addr=127.0.0.1:8080 --log.format=json --log.level=warn
       timeout -k 2s 30s tunnel-client doctor "$@" >/dev/null 2>&1 || exit 71
       exec tunnel-client run "$@"
     ')

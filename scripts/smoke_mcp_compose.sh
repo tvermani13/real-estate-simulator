@@ -25,6 +25,7 @@ assert set(app["networks"]) == {"mcp_egress"}
 assert tunnel["network_mode"] == "service:mcp"
 assert set(tunnel["environment"]) == {"CONTROL_PLANE_TUNNEL_ID"}
 assert "--control-plane.api-key=file:/run/secrets/hearthline_tunnel_key" in tunnel["command"]
+assert "--log.format=json" in tunnel["command"]
 '
 if [[ ${1:-} == --config-only ]]; then exit 0; fi
 stack=("${overlay[@]}" -f infra/docker-compose.mcp-test.yml)
@@ -33,6 +34,25 @@ trap '"${stack[@]}" down --timeout 5' EXIT
 "${stack[@]}" exec -T mcp python -c '
 from importlib.util import find_spec
 assert not any(find_spec("app.core." + name) for name in ("config", "database", "auth"))
+'
+# The dev proxy replaces the hosted command. Run doctor with the original flags too.
+# Use only a disposable placeholder and the already isolated synthetic listener.
+"${overlay[@]}" config --format json | "${stack[@]}" exec -T mcp-tunnel python -c '
+import json, os, subprocess, sys, tempfile
+service = json.load(sys.stdin)["services"]["mcp-tunnel"]
+with tempfile.NamedTemporaryFile() as key:
+    key.write(b"synthetic-check")
+    key.flush()
+    flags = service["command"][1:]
+    flags = [("--control-plane.api-key=file:" + key.name if f.startswith("--control-plane.api-key=")
+              else "--health.listen-addr=127.0.0.1:0" if f.startswith("--health.listen-addr=")
+              else f) for f in flags]
+    result = subprocess.run(["tunnel-client", "doctor", "--json", *flags],
+                            env={**os.environ, **service["environment"]},
+                            capture_output=True, timeout=15)
+    report = json.loads(result.stdout)
+    assert report["result"] == "ok" and result.returncode == 0, report.get("failed_checks")
+    print("Hosted client flags passed doctor against the local adapter")
 '
 "${stack[@]}" exec -T mcp-tunnel python - <<'PY'
 import json

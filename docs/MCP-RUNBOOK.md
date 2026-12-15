@@ -89,7 +89,7 @@ credential lifetime. The connector waits up to 90 seconds for a dedicated, restr
 `/tmp/runtime-key` on its private tmpfs. Stream it via SSH standard input into
 `docker exec -i "$tag-client"` with a restrictive umask and atomic rename. Never include a secret
 in an argument, environment, journal entry or image. The adapter has its own filesystem. Only the
-client runs doctor and outbound polling. This mode needs separate hosted verification.
+client runs doctor and outbound polling. See the dated hosted test below.
 
 To terminate early, run `systemctl --user stop "$tag"`. Check the journal and confirm the two test
 containers, test bridge and temporary tags are absent. Expiry stops local polling. It cannot
@@ -111,5 +111,25 @@ The plugin form was left unsubmitted pending the restricted credential and clien
 The bounded offline launcher also passed discovery, all three calls, rejection of owner IDs
 and automatic shutdown on the Mac using an ARM64 image built from `da75beb`. This demo
 build omitted the extended scenarios, account, browser verifier and database modules.
-A hosted run still needs a positive doctor result, ready client, plugin discovery, fresh
-ChatGPT tool call, shutdown and retirement of the temporary Platform resources.
+
+## Hosted rehearsal on December 15, 2026 ET
+
+The temporary ARM64 run used the same demo build, a dedicated workspace-linked tunnel
+and a separate key restricted to Tunnels Read and Use. The first doctor check rejected
+the warning log level without a structured format. Both launch paths now specify JSON.
+The Compose smoke test runs the hosted flags through doctor with a dummy credential
+before testing the proxy. Client v0.0.23 passed doctor and readiness on the DGX.
+
+ChatGPT discovered exactly the status, affordability and preview tools. In a fresh
+conversation the private plugin reported demo listings, synthetic inputs, disabled
+personalization and unknown profile freshness. The displayed comfortable range of
+$344,801–$459,734, monthly budget of $3,675 and one sample Stamford condo at $266,000
+matched the local engines after rounding. This test used no OAuth, household records,
+provider calls or public listener. It did not exercise the production Compose stack.
+
+A spot check showed about 13 MiB for the client and 44 MiB for the adapter. After
+stopping the temporary service, both test containers, the bridge and the temporary
+image tags were absent. The existing frontend, backend and gateway kept their container
+IDs and healthy status. The ordinary web readiness endpoint returned HTTP 200 before,
+during and after the test. Local verification passed 137 backend and 23 MCP tests,
+both tunnel proxy runs and the isolated Compose check.
