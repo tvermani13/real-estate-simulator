@@ -8,7 +8,6 @@ from typing import Any
 
 import httpx
 
-from app.core.config import settings
 from app.routes.product_models import PropertyListing, SearchCriteria
 
 
@@ -150,7 +149,11 @@ class RentCastPropertyProvider(PropertyProvider):
     base_url = "https://api.rentcast.io/v1"
 
     def __init__(self, api_key: str):
+        # Importing the demo provider must not load backend settings or .env.
+        from app.core.config import settings
+
         self.api_key = api_key
+        self.result_limit = settings.scanner_result_limit
 
     def _query_params(self, criteria: SearchCriteria, *, rental: bool = False) -> dict[str, Any]:
         city, state, zip_code = _location_parts(criteria.location)
@@ -158,7 +161,7 @@ class RentCastPropertyProvider(PropertyProvider):
         result_multiplier = 4 if preset else 3 if rental else 1
         params: dict[str, Any] = {
             "status": "Active",
-            "limit": min(settings.scanner_result_limit * result_multiplier, 100),
+            "limit": min(self.result_limit * result_multiplier, 100),
             "bedrooms": f"{criteria.min_bedrooms:g}:*",
             "bathrooms": f"{criteria.min_bathrooms:g}:*",
         }
@@ -283,10 +286,12 @@ class RentCastPropertyProvider(PropertyProvider):
                 )
             except (KeyError, TypeError, ValueError):
                 continue
-        return listings[: settings.scanner_result_limit]
+        return listings[: self.result_limit]
 
 
 def get_property_provider() -> PropertyProvider:
+    from app.core.config import settings
+
     if settings.property_provider.lower() == "rentcast" and settings.rentcast_api_key:
         return RentCastPropertyProvider(settings.rentcast_api_key)
     return DemoPropertyProvider()

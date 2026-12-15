@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,9 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.core.database import connection
 from app.main import app
+from app.routes.product_models import FinancialProfile, SearchCriteria
+from app.services.property_providers import DemoPropertyProvider, PropertyProviderError
+from app.services.property_scan import preview_scan
 
 
 class ApiIntegrationTests(unittest.TestCase):
@@ -141,6 +145,60 @@ class ApiIntegrationTests(unittest.TestCase):
             self.client.post("/api/risk", json=duplicate_horizons).status_code,
             422,
         )
+
+    def test_mcp_is_not_mounted_on_the_web_app(self) -> None:
+        for path in ("/mcp", "/api/mcp"):
+            self.assertEqual(self.client.post(path, json={}).status_code, 404)
+
+    def test_preview_preserves_saved_scan_state_and_alert_delivery(self) -> None:
+        self.register()
+        criteria = SearchCriteria(location="Stamford, CT", min_match_score=0)
+        response = self.client.post("/api/searches", json={
+            "name": "Alerts", "criteria": criteria.model_dump(),
+            "notifications_enabled": True, "notification_email": "alerts@example.invalid",
+        })
+        self.assertEqual(response.status_code, 201)
+        path = f"/api/searches/{response.json()['id']}/scan"
+
+        def saved_state():
+            with connection() as db:
+                return [
+                    [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+                    for table in ("saved_searches", "listing_matches")
+                ]
+
+        with patch("app.routes.product.send_match_email", return_value="Email sent") as email:
+            first = self.client.post(path)
+            self.assertEqual(first.status_code, 200)
+            saved = first.json()
+            self.assertGreater(saved["new_match_count"], 0)
+            self.assertEqual(saved["search"]["last_scanned_at"], saved["scanned_at"])
+            email.assert_called_once()
+            self.assertEqual(len(email.call_args.args[2]), saved["new_match_count"])
+            email.reset_mock()
+            before = saved_state()
+            matches = asyncio.run(preview_scan(criteria, FinancialProfile(), DemoPropertyProvider()))
+            self.assertIsNone(criteria.max_price)
+            self.assertEqual(saved_state(), before)
+            email.assert_not_called()
+            self.assertEqual([m.score for m in matches], sorted((m.score for m in matches), reverse=True))
+            self.assertEqual(
+                [m.model_dump() for m in matches],
+                [{**m, "is_new": False} for m in saved["matches"]],
+            )
+            repeat = self.client.post(path)
+            self.assertEqual(repeat.status_code, 200)
+            self.assertEqual(repeat.json()["new_match_count"], 0)
+            self.assertEqual(email.call_args.args[2], [])  # Already notified on the first scan.
+
+    def test_provider_failure_releases_saved_scan_lease(self) -> None:
+        self.register()
+        search_id = self.create_search()
+        path = f"/api/searches/{search_id}/scan"
+        with patch.object(DemoPropertyProvider, "sale_listings", side_effect=PropertyProviderError("offline")):
+            self.assertEqual(self.client.post(path).status_code, 502)
+        self.assertEqual(self.client.get(f"/api/searches/{search_id}/matches").json(), [])
+        self.assertEqual(self.client.post(path).status_code, 200)
 
     def test_existing_scan_lease_returns_conflict(self) -> None:
         self.register()

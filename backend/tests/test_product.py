@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from unittest.mock import AsyncMock
 
 from app.core.auth import hash_password, verify_password
 from app.engine.affordability import calculate_affordability
 from app.engine.monte_carlo import margin_call_probability
 from app.engine.property_matcher import analyze_property
 from app.routes.product_models import FinancialProfile, PropertyListing, SearchCriteria
+from app.services.property_scan import preview_scan
 from app.services.property_providers import (
     DemoPropertyProvider,
     RentCastPropertyProvider,
@@ -67,6 +69,19 @@ class ProductEngineTests(unittest.TestCase):
         self.assertIsNotNone(match.metrics.cash_on_cash)
         self.assertIsNotNone(match.metrics.monthly_cashflow)
         self.assertGreater(match.metrics.cash_required, 0)
+
+    def test_preview_uses_the_correct_budget_without_mutating_the_search(self) -> None:
+        profile = FinancialProfile()
+        ranges = calculate_affordability(profile)
+        for purpose, expected in (("primary", ranges.primary), ("investment", ranges.investment)):
+            with self.subTest(purpose=purpose):
+                criteria = SearchCriteria(purpose=purpose)
+                provider = AsyncMock(spec=DemoPropertyProvider)
+                provider.sale_listings.return_value = []
+                self.assertEqual(asyncio.run(preview_scan(criteria, profile, provider)), [])
+                provider.sale_listings.assert_awaited_once()
+                self.assertEqual(provider.sale_listings.await_args.args[0].max_price, expected.comfortable_max)
+                self.assertIsNone(criteria.max_price)
 
     def test_demo_provider_is_explicit_and_respects_market(self) -> None:
         criteria = SearchCriteria(

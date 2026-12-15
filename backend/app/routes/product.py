@@ -22,7 +22,6 @@ from app.core.config import settings
 from app.core.database import connection, json_dumps, json_loads
 from app.core.scope import Scope
 from app.engine.affordability import calculate_affordability
-from app.engine.property_matcher import analyze_property
 from app.engine.smart_vault import apply_snapshot_to_profile, fetch_financial_snapshot
 from app.routes.product_models import (
     AffordabilityResponse,
@@ -43,6 +42,7 @@ from app.routes.product_models import (
 )
 from app.services.notifications import send_match_email
 from app.services.property_providers import PropertyProviderError, get_property_provider
+from app.services.property_scan import preview_scan
 
 
 router = APIRouter(prefix="/api")
@@ -393,20 +393,13 @@ async def _run_scan(
     saved_search: SavedSearchOut,
 ) -> ScanResponse:
     profile = _profile_for(scope)
-    affordability_result = calculate_affordability(profile)
     criteria = saved_search.criteria
-    if criteria.max_price is None:
-        calculated = affordability_result.primary if criteria.purpose == "primary" else affordability_result.investment
-        criteria = criteria.model_copy(update={"max_price": calculated.comfortable_max})
-
     provider = get_property_provider()
     try:
-        listings = await provider.sale_listings(criteria)
+        analyzed = await preview_scan(criteria, profile, provider)
     except PropertyProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    analyzed = [analyze_property(listing, criteria, profile) for listing in listings]
-    analyzed.sort(key=lambda match: match.score, reverse=True)
     now = isoformat(utc_now())
     new_qualifying_count = 0
     pending_notifications: list[PropertyMatch] = []
@@ -482,7 +475,7 @@ async def _run_scan(
         provider=provider.name,
         provider_mode=provider.mode,
         scanned_at=now,
-        total_scanned=len(listings),
+        total_scanned=len(analyzed),
         matches=persisted,
         new_match_count=new_qualifying_count,
         notification_status=notification_status,
