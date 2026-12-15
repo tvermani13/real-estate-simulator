@@ -16,9 +16,23 @@ class PropertyProviderError(RuntimeError):
     pass
 
 
+class ProviderQuotaError(PropertyProviderError):
+    pass
+
+
+@dataclass(frozen=True)
+class ListingPage:
+    listings: list[PropertyListing]
+    received: int
+    more: bool
+
+
 class PropertyProvider(ABC):
     name: str
     mode: str
+
+    async def sale_page(self, criteria: SearchCriteria, *, offset: int, limit: int) -> ListingPage:
+        raise PropertyProviderError("Provider does not support bounded previews")
 
     @abstractmethod
     async def sale_listings(self, criteria: SearchCriteria) -> list[PropertyListing]:
@@ -103,6 +117,11 @@ DEMO_TEMPLATES = [
 class DemoPropertyProvider(PropertyProvider):
     name = "demo"
     mode = "demo"
+
+    async def sale_page(self, criteria: SearchCriteria, *, offset: int, limit: int) -> ListingPage:
+        listings = await self.sale_listings(criteria)
+        items = listings[offset:offset + limit]
+        return ListingPage(items, len(items), offset + limit < len(listings))
 
     async def sale_listings(self, criteria: SearchCriteria) -> list[PropertyListing]:
         city, state, zip_code = _location_parts(criteria.location)
@@ -213,13 +232,15 @@ class RentCastPropertyProvider(PropertyProvider):
                     params=params,
                     headers={"Accept": "application/json", "X-Api-Key": self.api_key},
                 )
+            if response.status_code == 429:
+                raise ProviderQuotaError("Listing request quota reached")
             response.raise_for_status()
             payload = response.json()
             if not isinstance(payload, list):
                 raise PropertyProviderError("RentCast returned an unexpected response")
             return payload
         except (httpx.HTTPError, ValueError) as exc:
-            raise PropertyProviderError(f"RentCast request failed: {exc}") from exc
+            raise PropertyProviderError("Listing data unavailable") from exc
 
     @staticmethod
     def _rent_medians(rows: list[dict[str, Any]]) -> tuple[dict[tuple[str, int], float], float | None]:
@@ -265,6 +286,19 @@ class RentCastPropertyProvider(PropertyProvider):
                 ),
                 preset,
             )
+        return self._parse_listings(sale_rows, rent_rows)[: self.result_limit]
+
+    async def sale_page(self, criteria: SearchCriteria, *, offset: int, limit: int) -> ListingPage:
+        if criteria.purpose != "primary" or not 1 <= limit <= 24 or not 0 <= offset <= 168:
+            raise ValueError("Invalid primary sale page")
+        params = {**self._query_params(criteria), "offset": offset, "limit": limit}
+        rows = await self._get("/listings/sale", params)
+        if len(rows) > limit:
+            raise PropertyProviderError("Provider exceeded the requested page size")
+        valid = [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)]
+        return ListingPage(self._parse_listings(valid, []), len(rows), len(rows) == limit)
+
+    def _parse_listings(self, sale_rows: list[dict], rent_rows: list[dict]) -> list[PropertyListing]:
         medians, fallback_rent = self._rent_medians(rent_rows)
         listings: list[PropertyListing] = []
         for row in sale_rows:
@@ -298,9 +332,9 @@ class RentCastPropertyProvider(PropertyProvider):
                         rent_estimate_source="local rental listing median" if rent else None,
                     )
                 )
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
-        return listings[: self.result_limit]
+        return listings
 
 
 def get_property_provider() -> PropertyProvider:

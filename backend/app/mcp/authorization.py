@@ -28,6 +28,13 @@ PERMISSIONS = {
     "hearthline_get_matches": {PROPERTIES},
     "hearthline_preview_scan": {SCAN, BUDGET},
     "hearthline_analyze_property": {SIMULATE, BUDGET},
+    "hearthline_compare_markets": {SCAN, BUDGET},
+    "hearthline_compare_properties": {SIMULATE, BUDGET},
+    "hearthline_analyze_house_hack": {SIMULATE},
+    "hearthline_compare_acquisitions": {SCAN, SIMULATE, BUDGET},
+    "hearthline_get_macro": {MARKET},
+    "hearthline_compare_financing": {SIMULATE, BUDGET},
+    "hearthline_simulate_risk": {SIMULATE, BUDGET},
 }
 SCOPES = frozenset().union(*PERMISSIONS.values())
 CODE_TTL = 60

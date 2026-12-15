@@ -4,6 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
+from pydantic import ValidationError
 from mcp import types
 from mcp.server import Server
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
@@ -22,15 +23,15 @@ PORT = 8765
 CATALOG = {
     "hearthline_get_status": (
         "Describe this synthetic demo only. No live provider or saved profile is connected.",
-        contracts.Status, tools.status,
+        contracts.Status, tools.status, None,
     ),
     "hearthline_get_affordability": (
         "Show an illustrative primary purchase range for a fixed synthetic profile.",
-        contracts.Affordability, tools.affordability,
+        contracts.Affordability, tools.affordability, None,
     ),
     "hearthline_preview_scan": (
         "Score synthetic Stamford condos with at least two bedrooms. No live or verified inventory.",
-        contracts.Preview, tools.preview,
+        contracts.Preview, tools.preview, None,
     ),
 }
 
@@ -38,6 +39,14 @@ server = Server(
     "Hearthline synthetic demo",
     instructions="All results are examples. Never present them as personal or live.",
 )
+
+
+def catalog(protected: bool):
+    if protected:
+        from app.mcp.scenarios import CATALOG as examples
+
+        return {**CATALOG, **examples}
+    return CATALOG
 
 
 @server.list_tools()
@@ -51,13 +60,15 @@ async def list_tools() -> list[types.Tool]:
             ]}} if protected else {}),
             name=name,
             description=description,
-            inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+            inputSchema=inputs.model_json_schema() if inputs else {
+                "type": "object", "properties": {}, "additionalProperties": False,
+            },
             outputSchema=model.model_json_schema(mode="serialization"),
             annotations=types.ToolAnnotations(
                 readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
             ),
         )
-        for name, (description, model, _) in CATALOG.items()
+        for name, (description, model, _, inputs) in catalog(protected).items()
     ]
 
 
@@ -65,16 +76,21 @@ def error(message: str) -> types.CallToolResult:
     return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=message)])
 
 
-# Reject all arguments ourselves so schema errors cannot echo caller-provided keys.
+# Validate locally so schema errors cannot echo caller-provided keys or values.
 @server.call_tool(validate_input=False)
 async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
-    if arguments or name not in CATALOG:
-        audit.info("Synthetic tool call rejected")
-        return error("Only the listed synthetic tools with empty arguments are supported.")
     request = server.request_context.request
     if request is None:
         return error("Transport required.")
     authority = request.scope.get("hearthline.authority")
+    registered = catalog(authority is not None)
+    if name not in registered:
+        audit.info("Synthetic tool call rejected")
+        return error("Unsupported tool.")
+    _, model, handler, inputs = registered[name]
+    if inputs is None and arguments:
+        audit.info("Synthetic tool call rejected")
+        return error("Invalid tool inputs.")
     if authority is not None:
         try:
             authority.authorize(oauth.bearer(request), name)
@@ -84,9 +100,13 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
             return error("Additional consent required.")
         except Denied:
             return error("Authorization required.")
-    _, model, handler = CATALOG[name]
     try:
-        result = await handler()
+        parsed = inputs.model_validate(arguments) if inputs else None
+    except ValidationError:
+        audit.info("Synthetic tool call rejected")
+        return error("Invalid tool inputs.")
+    try:
+        result = await handler(parsed) if parsed is not None else await handler()
         payload = model.model_validate(result).model_dump(mode="json")
     except Exception:
         # The SDK would otherwise include exception text in the tool result.

@@ -1,5 +1,6 @@
 """OAuth exercises use opaque synthetic subjects and no application account database."""
 
+import json
 import re
 import secrets
 import unittest
@@ -10,7 +11,7 @@ from starlette.testclient import TestClient
 
 from app.core.scope import Scope
 from app.mcp.authorization import (
-    ACCESS_TTL, BUDGET, CODE_TTL, GRANT_TTL, MARKET, SCAN, Authority, Denied, Registration, s256,
+    ACCESS_TTL, BUDGET, CODE_TTL, GRANT_TTL, MARKET, SCAN, SCOPES, PERMISSIONS, Authority, Denied, Registration, s256,
 )
 from app.mcp.server import create_app
 
@@ -177,3 +178,55 @@ class OAuthTests(unittest.TestCase):
             self.auth.registration = replace(REG, **changed)
             with self.assertRaises(Denied):
                 self.auth.authorize(fresh)
+
+    def extended(self, token, name, args):
+        response = self.client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json={
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args},
+        })
+        self.assertEqual(response.status_code, 200)
+        return response.json()["result"]
+
+    def test_protected_catalog_only_exposes_synthetic_projections(self):
+        self.params["scope"] = " ".join(sorted(SCOPES))
+        self.auth.limit = 60
+        access = self.issue()["access_token"]
+        marker = "private@example.invalid"
+        for name in PERMISSIONS:
+            allowed = self.extended(access, name, {})
+            self.assertFalse(allowed.get("isError"), name)
+            self.assertEqual(allowed["structuredContent"]["profile_source"], "synthetic")
+            self.assertEqual(json.loads(allowed["content"][0]["text"]), allowed["structuredContent"])
+            wire = json.dumps(allowed)
+            for key in ("snapshot", "liquid_cash", "taxable_investments", "notification_email",
+                        "net_worth", "access_token", "owner_sub", A.owner_sub, access):
+                self.assertNotIn(key, wire)
+            denied = self.extended(access, name, {"owner_sub": marker})
+            self.assertTrue(denied.get("isError"), name)
+            self.assertNotIn(marker, json.dumps(denied))
+        for name, args in [
+            ("hearthline_get_matches", {"search_id": "guessed"}),
+            ("hearthline_compare_markets", {"markets": ["Stamford, CT"] * 2}),
+            ("hearthline_compare_markets", {"max_price": "450000"}),
+            ("hearthline_analyze_property", {"listing_id": marker}),
+        ]:
+            denied = self.extended(access, name, args)
+            self.assertTrue(denied.get("isError"))
+            self.assertNotIn(marker, json.dumps(denied))
+
+    def test_comparison_separates_missing_dues_and_benchmarks_only_eligible_condos(self):
+        self.params["scope"] = " ".join(sorted(SCOPES))
+        self.auth.limit = 5
+        access = self.issue()["access_token"]
+        inputs = {"markets": ["Stamford, CT", "Norwalk, CT"], "max_price": 450000, "max_hoa_monthly": 400}
+        data = self.extended(access, "hearthline_compare_markets", inputs)["structuredContent"]
+        self.assertEqual(len(data["coverage"]), 2)
+        self.assertEqual([r["listing_id"] for r in data["ranked"]], ["demo-2", "demo-1"])
+        self.assertEqual(data["excluded"], 1)
+        self.assertIsNone(data["missing_dues"][0]["monthly_cost"])
+        compare = self.extended(access, "hearthline_compare_acquisitions", {})["structuredContent"]
+        self.assertEqual(len(compare["best_three"]), 3)
+        self.assertEqual(compare["benchmark"]["listing_id"], "demo-4")
+        self.assertGreater(compare["comparison"]["incremental_cash"], 0)
+        empty = self.extended(access, "hearthline_compare_acquisitions", {"max_station_walk_minutes": 2})
+        self.assertIsNone(empty["structuredContent"]["comparison"])
+        self.assertTrue(empty["structuredContent"]["unresolved"])

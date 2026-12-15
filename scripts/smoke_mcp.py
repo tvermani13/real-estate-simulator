@@ -17,12 +17,12 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from app.core.scope import Scope
-from app.mcp.authorization import Authority, BUDGET, MARKET, SCAN, Registration, s256
+from app.mcp.authorization import Authority, PERMISSIONS, SCOPES, Registration, s256
 from app.mcp.server import HOST, configure_logging, create_app
 
 
-async def check(url: str, access: str | None = None) -> None:
-    expected = {"hearthline_get_status", "hearthline_get_affordability", "hearthline_preview_scan"}
+async def check(url: str, access: str | None = None, *, reconnect: bool = False) -> None:
+    expected = set(PERMISSIONS) if access else {"hearthline_get_status", "hearthline_get_affordability", "hearthline_preview_scan"}
     async with httpx.AsyncClient(trust_env=False) as http:
         if access:
             http.headers["Authorization"] = f"Bearer {access}"
@@ -32,7 +32,9 @@ async def check(url: str, access: str | None = None) -> None:
                 catalog = await client.list_tools()
                 if {tool.name for tool in catalog.tools} != expected:
                     raise RuntimeError("Unexpected MCP tool catalog")
-                for name in sorted(expected):
+                # Two full passes already spent 26 of the 30 calls allowed per owner.
+                operations = ["hearthline_get_status"] if reconnect else sorted(expected)
+                for name in operations:
                     response = await client.call_tool(name, {})
                     result = response.structuredContent or {}
                     if response.isError or result.get("profile_source") != "synthetic" or result.get("provider_mode") != "demo":
@@ -89,7 +91,7 @@ async def consent_and_rotate(reg: Registration) -> str:
         common = {"client_id": reg.client_id, "resource": reg.resource}
         page = await client.get("/authorize", params={
             **common, "response_type": "code", "redirect_uri": reg.redirect_uri, "state": state,
-            "scope": f"{BUDGET} {MARKET} {SCAN}", "code_challenge_method": "S256", "code_challenge": s256(verifier),
+            "scope": " ".join(sorted(SCOPES)), "code_challenge_method": "S256", "code_challenge": s256(verifier),
         })
         nonce = re.search(r'name="nonce" value="([^"]+)"', page.text)
         if not nonce:
@@ -138,7 +140,7 @@ async def exercise(protected: bool) -> None:
                 if binary := os.environ.get("HEARTHLINE_TEST_TUNNEL_CLIENT"):
                     await tunnel_check(binary, url, access)
                     # The adapter must survive disconnecting the tunnel.
-                    await check(url, access)
+                    await check(url, access, reconnect=True)
         finally:
             server.should_exit = True
             await task
