@@ -12,7 +12,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.routing import Route
 
-from app.mcp import contracts, tools
+from app.mcp import contracts, oauth, tools
+from app.mcp.authorization import Authority, Denied, InsufficientScope, QuotaExceeded, PERMISSIONS
 
 audit = logging.getLogger("hearthline.synthetic")
 
@@ -41,8 +42,13 @@ server = Server(
 
 @server.list_tools()
 async def list_tools() -> list[types.Tool]:
+    request = server.request_context.request
+    protected = request is not None and "hearthline.authority" in request.scope
     return [
         types.Tool(
+            **({"_meta": {"securitySchemes": [
+                {"type": "oauth2", "scopes": sorted(PERMISSIONS[name])}
+            ]}} if protected else {}),
             name=name,
             description=description,
             inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
@@ -65,6 +71,19 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
     if arguments or name not in CATALOG:
         audit.info("Synthetic tool call rejected")
         return error("Only the listed synthetic tools with empty arguments are supported.")
+    request = server.request_context.request
+    if request is None:
+        return error("Transport required.")
+    authority = request.scope.get("hearthline.authority")
+    if authority is not None:
+        try:
+            authority.authorize(oauth.bearer(request), name)
+        except QuotaExceeded:
+            return error("Request limit reached. Retry in a minute.")
+        except InsufficientScope:
+            return error("Additional consent required.")
+        except Denied:
+            return error("Authorization required.")
     _, model, handler = CATALOG[name]
     try:
         result = await handler()
@@ -77,7 +96,7 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
     return payload
 
 
-def create_app() -> Starlette:
+def create_app(*, authority: Authority | None = None, browser_owner=None) -> Starlette:
     manager = StreamableHTTPSessionManager(
         app=server,
         stateless=True,
@@ -91,7 +110,15 @@ def create_app() -> Starlette:
         async with manager.run():
             yield
 
-    return Starlette(routes=[Route("/mcp", endpoint=StreamableHTTPASGIApp(manager))], lifespan=lifespan)
+    endpoint = StreamableHTTPASGIApp(manager)
+    routes = []
+    if authority is not None:
+        if browser_owner is None:
+            raise ValueError("OAuth requires a verified browser owner")
+        routes.extend(oauth.routes(authority, browser_owner))
+        endpoint = oauth.ProtectedMCP(endpoint, authority)
+    routes.append(Route("/mcp", endpoint=endpoint))
+    return Starlette(routes=routes, lifespan=lifespan)
 
 
 def configure_logging() -> None:
