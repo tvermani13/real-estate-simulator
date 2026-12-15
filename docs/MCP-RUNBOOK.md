@@ -60,3 +60,37 @@ and shorter container timeouts. Both temporary containers and both image tags we
 The same gateway, frontend and backend stayed healthy. The gateway readiness request returned
 HTTP 200 before and after the exercise. This did not test hosted polling, interactive sign-in,
 the ChatGPT workspace or a production overlay.
+
+## Temporary private test
+
+Use `scripts/temporary_mcp.sh` for a disposable run outside the deployed Compose project.
+Use unique image tags of the form `hearthline-rehearsal-<short git SHA>-<8 random hex digits>`
+with image variants `:adapter` and `:tunnel` from the two Dockerfile targets. Load the reviewed
+images on the DGX first. The launcher removes both tags on exit. It never reads a deployment env
+file. Pre-existing application containers are outside its lifecycle.
+
+For a network-free test, set `tag` to that unique label. In a Linux user session with lingering
+enabled and the script available, run the following from the repository root.
+
+```bash
+systemd-run --user --collect --expand-environment=no --unit="$tag" \
+  --description=Hearthline-synthetic-test --property=RuntimeMaxSec=65 \
+  /bin/bash -c "$(cat scripts/temporary_mcp.sh)" _ "$tag" offline 30
+journalctl --user -u "$tag" --no-pager -o cat
+```
+
+The offline window accepts 20–120 seconds. A 30-second test on the DGX returned all three
+examples after SSH disconnected. At expiry both container names and image tags disappeared.
+The original web containers retained their IDs and readiness stayed at HTTP 200.
+
+Hosted mode takes `hosted`, a duration of 180–86400 seconds and the dedicated tunnel identifier.
+Set the service lifetime to the test window plus 35 seconds. Restrict the window to the remaining
+credential lifetime. The connector waits up to 90 seconds for a dedicated, restricted key in
+`/tmp/runtime-key` on its private tmpfs. Stream it via SSH standard input into
+`docker exec -i "$tag-client"` with a restrictive umask and atomic rename. Never include a secret
+in an argument, environment, journal entry or image. The adapter has its own filesystem. Only the
+client runs doctor and outbound polling. This mode needs separate hosted verification.
+
+To terminate early, run `systemctl --user stop "$tag"`. Check the journal and confirm the two test
+containers, test bridge and temporary tags are absent. Expiry stops local polling. It cannot
+revoke a Platform credential or remove a ChatGPT plugin. Retire those separately.
