@@ -14,10 +14,12 @@ from platform_context import Verifier
 from app.core import platform
 from app.core.config import settings
 from app.core.scope import Scope
+from app.core.database import connection
 from app.main import app
-from app.mcp.authorization import Authority, Denied, MARKET, Registration, s256
+from app.mcp.authorization import Authority, BUDGET, Denied, MARKET, Registration, s256
 from app.mcp.server import create_app
 from app.services.mcp_consent import create_issuer
+from app.services.mcp_reads import ScopedReads
 from tests.test_platform_context import KEY, NOW, SUB_1, SUB_2, WS_A, WS_B, context
 
 ISSUER = "https://issuer.invalid"
@@ -122,6 +124,45 @@ class BrowserConsentTests(unittest.IsolatedAsyncioTestCase):
         nonce = await self.nonce()
         self.assertEqual((await self.account.post("/api/auth/logout")).status_code, 204)
         self.assertEqual((await self.decide(nonce)).status_code, 400)
+
+    async def test_browser_to_scoped_read_and_revocation(self):
+        self.params["scope"] = f"{MARKET} {BUDGET}"
+        issued = await self.issue(use_platform=True)
+        legacy = await self.issue()
+        db = self.enterContext(connection())
+        db.execute("PRAGMA query_only=ON")
+        reads = ScopedReads(self.authority, db)
+        operation = "hearthline_get_affordability"
+        key = issued["access_token"]
+        self.assertEqual((await reads.call(key, operation)).reason, "missing_profile")
+        self.assertEqual((await reads.call(legacy["access_token"], operation)).reason, "unconfirmed_profile")
+
+        def signed():
+            return {"x-platform-context": context(), "origin": ISSUER}
+
+        # Exercise the same save and calculation paths the profile UI uses.
+        profile = (await self.account.get("/api/profile", headers=signed())).json()
+        profile.update(annual_gross_income=91000, liquid_cash=60123, primary_hoa_monthly=319)
+        save = await self.account.put("/api/profile?confirm_inputs=true", headers=signed(), json=profile)
+        self.assertEqual(save.status_code, 200)
+        primary = (await self.account.get("/api/affordability", headers=signed())).json()["primary"]
+        result = await reads.call(key, operation)
+        self.assertEqual(result.monthly_budget_usd, primary["monthly_payment_budget"])
+        self.assertEqual(result.comfortable_min_usd, primary["comfortable_min"])
+        self.assertEqual(result.comfortable_max_usd, primary["comfortable_max"])
+        self.assertEqual(result.stretch_max_usd, primary["stretch_max"])
+        for marker in ("60123", "91000", "liquid_cash", "net_worth", SUB_1, WS_A, key):
+            self.assertNotIn(marker, result.model_dump_json())
+        self.assertEqual((await reads.call(legacy["access_token"], operation)).reason, "unconfirmed_profile")
+
+        nonce = await self.nonce("/connections", headers=signed())
+        self.assertEqual((await self.decide(nonce, "/connections", **signed())).status_code, 303)
+        with self.assertRaises(Denied):
+            await reads.call(key, operation)
+        async with self.api.router.lifespan_context(self.api):
+            denied = await self.resource.post("/mcp", headers={"authorization": f"Bearer {key}"})
+            self.assertEqual(denied.status_code, 401)
+        self.assertEqual(self.authority.authorize(legacy["access_token"]), self.legacy)
 
     async def test_disconnect_bound_to_owner_origin_grant_and_deadline(self):
         path = "/connections"
