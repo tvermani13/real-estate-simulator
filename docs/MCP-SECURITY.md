@@ -124,3 +124,24 @@ consent returns an OAuth challenge. Missing and unconfirmed profiles cannot use
 defaults. The authorization check and advertised permission list use the same function.
 Unknown and out-of-scope identifiers return the same error. The test compares both
 MCP content formats and the complete fixture contents before and after requests.
+
+## Next hosted check
+
+Use an isolated staging identity origin with HTTPS and disposable accounts. Confirm the
+browser can reach the sign-in page and that the client can discover the issuer, exchange
+a code and refresh access tokens. The [tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+distinguishes MCP discovery from issuer reachability. Keep the application gateway unchanged.
+Only the MCP resource goes behind the private tunnel. Registration must use the actual client
+ID, canonical resource and exact callback shown by that private plugin.
+
+Keep the staging issuer and protected resource in the same single-worker trust boundary
+or use an authenticated authorization service. The adapter must not receive a household
+database mount, a browser cookie, a platform signing key or the OAuth storage key. Use a
+separate authenticated backend for scoped reads. The local in-memory rehearsal proves
+the projection contract only. It is excluded from the hosted image.
+
+Before enabling real profiles, repeat denial, approval, callback, refresh, replay, membership
+loss, wrong-owner and disconnect checks across the hosted boundary. Validate key rotation
+and restore invalidation. Verify both successful and rejected requests leave sanitized
+logs. Replace the example-only consent with a description of exactly which derived fields
+will reach ChatGPT. Keep background actions and all writes out of the read grants.

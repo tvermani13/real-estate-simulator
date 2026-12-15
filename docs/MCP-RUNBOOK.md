@@ -65,7 +65,9 @@ compose=(docker compose --env-file infra/.env -f infra/docker-compose.yml -f inf
 
 Check ordinary web access and readiness before and after activation. Require successful doctor checks,
 active polling, workspace discovery and a fresh ChatGPT synthetic status call before claiming success.
-Subsequent release scripts preserve the known overlays. To disconnect and remove only this overlay,
+Subsequent releases include the hosted overlay only when both MCP containers are running
+with the known Compose files. A stopped client, a partial stack or a test override cannot
+reactivate polling during a routine web release. To disconnect and remove only this overlay,
 keep the config available through removal and run the following commands.
 
 ```bash

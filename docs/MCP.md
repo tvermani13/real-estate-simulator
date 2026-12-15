@@ -4,6 +4,24 @@ The prototype runs on loopback only. The default three-tool demo is unauthentica
 a live listing provider or a saved search. Keep it off shared ingress. Do not send it credentials or
 personal data. Starting the normal web app or Compose stack leaves MCP off.
 
+## Acceptance record for December 15, 2026 ET
+
+| Requested check | Evidence and boundary |
+| --- | --- |
+| ChatGPT discovery and status | A new private chat called all three static tools on the DGX. Status returned demo mode, synthetic inputs and no profile date. The [hosted rehearsal](MCP-RUNBOOK.md#hosted-rehearsal-on-december-15-2026-et) records results and teardown. |
+| Disable MCP safely | DGX readiness stayed healthy after the temporary service stopped. The [local rollback](MCP-RUNBOOK.md#web-continuity-test) also kept the same authenticated session and web containers. Production overlay and Tailscale rollback remain untested. |
+| Buying range and profile origins | Disposable accounts matched the web engine for identical inputs. [Scope tests](../backend/tests_mcp/test_disclosure.py) cover missing, unconfirmed, manually entered, imported and overridden fields. No real profile was used. |
+| Stateless preview | [API tests](../backend/tests/test_api.py) compare saved records, scan timestamps and alert behavior. The in-memory MCP test also compares the full fixture before and after calls. |
+| Authorization | [Scoped requests](../backend/tests_mcp/test_disclosure.py), [browser consent](../backend/tests_mcp/test_browser_consent.py), [token checks](../backend/tests_mcp/test_authorization.py) and [restart tests](../backend/tests_mcp/test_grant_restart.py) cover two platform owners, two workspaces, a legacy account, rotated and revoked access, wrong resources and guessed IDs. Hosted OAuth still needs a staging issuer. |
+| Disclosure and limits | [Contract tests](../backend/tests_mcp/test_contracts.py) and scoped reads check response and log markers. [Market tests](../backend/tests/test_market_comparison.py) distinguish quota, timeout, unavailable, partial and empty results. Real provider access was excluded. |
+| Stamford and Norwalk comparison | The local protected catalog tested the two-bedroom screen, price and dues limits and a separate missing-fee list. ChatGPT has not run this scenario. |
+| Three acquisitions versus the cheapest qualifying condo | Local synthetic tools exercise walking times, cash differences, stress and missing evidence. The [transit tests](../backend/tests/test_transit.py) require entrance and walking evidence. Real inventory and hosted comparisons remain open. |
+
+The local suite covers three different catalogs. The unauthenticated demo has
+three fixed tools. The protected scenario catalog has thirteen tools with invented data.
+The six owner-scoped reads run in an independent in-memory rehearsal. None connects
+ChatGPT to a saved household.
+
 ## Run locally
 
 Use Python 3.11 and Node 22 from the repository root. A fresh checkout uses `make bootstrap`.
