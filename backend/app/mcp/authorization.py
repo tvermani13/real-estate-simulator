@@ -27,7 +27,7 @@ PERMISSIONS = {
     "hearthline_list_searches": {PROPERTIES},
     "hearthline_get_matches": {PROPERTIES},
     "hearthline_preview_scan": {SCAN, BUDGET},
-    "hearthline_analyze_property": {SIMULATE, BUDGET},
+    "hearthline_analyze_property": {PROPERTIES, SIMULATE, BUDGET},
     "hearthline_compare_markets": {SCAN, BUDGET},
     "hearthline_compare_properties": {SIMULATE, BUDGET},
     "hearthline_analyze_house_hack": {SIMULATE},
@@ -75,6 +75,7 @@ class Registration:
 
 @dataclass(frozen=True)
 class Request:
+    registration: Registration
     owner: Scope
     scopes: frozenset[str]
     challenge: str
@@ -135,19 +136,20 @@ class Authority:
                 or not self.active_owner(owner) or len(self.pending) + len(self.codes) >= MAX_PENDING):
             raise Denied
         nonce = secrets.token_urlsafe(32)
-        self.pending[digest(nonce)] = Request(owner, scopes, challenge, state, self.clock() + 300)
+        self.pending[digest(nonce)] = Request(reg, owner, scopes, challenge, state, self.clock() + 300)
         return nonce
 
     def consent(self, owner: Scope, nonce: str, approve: bool) -> tuple[str, str | None]:
         self._prune()
         request = self.pending.pop(digest(nonce), None)
-        if not request or owner != request.owner or not self.active_owner(owner):
+        if (not request or request.registration != self.registration or owner != request.owner
+                or not self.active_owner(owner)):
             raise Denied
         if not approve:
             return request.state, None
         code = secrets.token_urlsafe(32)
         self.codes[digest(code)] = Request(
-            owner, request.scopes, request.challenge, request.state, self.clock() + CODE_TTL,
+            self.registration, owner, request.scopes, request.challenge, request.state, self.clock() + CODE_TTL,
         )
         return request.state, code
 
@@ -160,7 +162,7 @@ class Authority:
         if kind == "authorization_code":
             request = self.codes.pop(digest(params.get("code", "")), None)
             verifier = params.get("code_verifier", "")
-            if (not request or params.get("redirect_uri") != reg.redirect_uri
+            if (not request or request.registration != reg or params.get("redirect_uri") != reg.redirect_uri
                     or not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier)
                     or not compare_digest(request.challenge, s256(verifier))
                     or not self.active_owner(request.owner)):
@@ -211,8 +213,10 @@ class Authority:
                 break
         else:
             raise Denied
-        if (grant.registration != self.registration or self.clock() >= grant.access_expires
-                or not self.active_owner(grant.owner)):
+        if grant.registration != self.registration or not self.active_owner(grant.owner):
+            self.revoke_owner(grant.owner)
+            raise Denied
+        if self.clock() >= grant.access_expires:
             raise Denied
         if operation is not None:
             if operation not in PERMISSIONS or not PERMISSIONS[operation] <= grant.scopes:

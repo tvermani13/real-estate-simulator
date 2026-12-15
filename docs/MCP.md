@@ -1,6 +1,6 @@
 # Hearthline MCP synthetic prototype
 
-The prototype runs on loopback only. It is unauthenticated and has no access path to a saved profile,
+The prototype runs on loopback only. The default three-tool demo is unauthenticated and has no access path to a saved profile,
 a live listing provider or a saved search. Keep it off shared ingress. Do not send it credentials or
 personal data. Starting the normal web app or Compose stack leaves MCP off.
 
@@ -34,6 +34,27 @@ No tool accepts an owner, workspace, profile, market, credential or provider ove
 | `hearthline_get_status` | Personalized access is false. Profile freshness is null. This describes the adapter only. |
 | `hearthline_get_affordability` | Primary purchase range, monthly budget and financing assumptions from the existing calculator using the illustrative profile with $315 monthly dues. |
 | `hearthline_preview_scan` | Up to five scored sample condos in Stamford, CT with at least two bedrooms. Prices and dues are generated examples. No transit, luxury, ownership or fee verification occurs. |
+
+## Protected examples
+
+The second pass of `make smoke-mcp` uses synthetic OAuth consent. It exercises 13 read-only
+tools with a fixed example profile. Search history, listings, rates, rents, municipal evidence
+and walking times are invented. No tools on this server can read the application database.
+
+- List sample searches, inspect historical matches and analyze one sample property by ID.
+- Compare up to four Connecticut markets. Pass `{"markets":["Stamford, CT","Norwalk, CT"]}`
+  to `hearthline_compare_markets` for the two-bedroom screen. The defaults cap price at
+  $450,000, dues at $400, and walking time at 15 minutes. Unknown fees have their own list.
+- Compare property cash needs, financing, portfolio risk and illustrative macro rates.
+- Underwrite a sample two-family and compare it with the lowest-priced qualifying condo.
+  Five- and ten-year deltas cover housing and reinvestment only. They exclude household assets,
+  income tax effects and changes to operating costs. The downside case reduces rent by 10%.
+
+The provider implementation budgets at most eight requests across four markets, reports
+coverage per city and separates quota, timeout and incomplete results from empty inventory.
+The optional local pedestrian router requires a foot-routing graph and verified station
+entrances. Stop coordinates alone do not qualify a walk. Live listing licenses, active service,
+entrance and property evidence, municipal records and unit rents remain unverified.
 
 ## Decision and baseline
 

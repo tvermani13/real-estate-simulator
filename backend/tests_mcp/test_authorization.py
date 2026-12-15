@@ -99,7 +99,18 @@ class OAuthTests(unittest.TestCase):
         self.assertEqual(self.auth.authorize(access), A)
         self.active.remove(A)
         self.assertEqual(self.call(access).status_code, 401)
+        self.active.add(A)
+        self.assertEqual(self.call(access).status_code, 401)
         self.assertEqual(self.refresh(tokens).status_code, 400)
+
+    def test_pending_consent_and_code_do_not_survive_issuer_change(self):
+        nonce = self.begin()
+        self.auth.registration = replace(REG, issuer="https://other.invalid")
+        self.assertEqual(self.decide(nonce).status_code, 400)
+        self.auth.registration = REG
+        params = self.exchange_params()
+        self.auth.registration = replace(REG, issuer="https://other.invalid")
+        self.assertEqual(self.client.post("/token", data=params).status_code, 400)
 
     def test_exact_registration_rejects_substitutions_and_unknown_fields(self):
         for key, value in (

@@ -43,3 +43,20 @@ curl -fsS http://127.0.0.1:8083/api/ready
 Verify ordinary sign-in, the Market Hub network and Tailscale access still work. Remove the dedicated
 plugin association and retire the test credential after the exercise. Do not remove the web stack or
 any data volume to disable MCP.
+
+## DGX rehearsal on December 14, 2026 ET
+
+A temporary user service on the ARM64 DGX ran images built from `aa748f5` with the official
+client 0.0.23 in local proxy mode. It continued independently after the launch connection closed.
+Both containers shared a loopback-only namespace with external networking disabled, no host
+mounts and no published ports. Discovery returned the three expected tools. All three returned
+synthetic results and rejected caller-supplied owner IDs. The adapter stayed responsive when the
+proxy stopped. A single sample showed 43.78 MiB for the adapter and 12.49 MiB for the client.
+These numbers are not peak measurements.
+
+The initial launch failed during systemd variable expansion. The retry used
+`systemd-run --user --collect --expand-environment=no` with a 180-second service limit
+and shorter container timeouts. Both temporary containers and both image tags were removed.
+The same gateway, frontend and backend stayed healthy. The gateway readiness request returned
+HTTP 200 before and after the exercise. This did not test hosted polling, interactive sign-in,
+the ChatGPT workspace or a production overlay.

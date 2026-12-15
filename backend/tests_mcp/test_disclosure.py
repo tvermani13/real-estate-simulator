@@ -1,0 +1,151 @@
+"""Exercise the backend boundary with temporary SQLite records only."""
+
+import secrets
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from app.core.config import settings
+from app.core.database import connection, init_database
+from app.core.scope import Scope
+from app.engine.affordability import calculate_affordability
+from app.engine.property_matcher import analyze_property
+from app.mcp.authorization import Authority, BUDGET, Denied, InsufficientScope, Registration, SCOPES, SIMULATE, s256
+from app.routes.product_models import FinancialProfile, PropertyListing, SearchCriteria
+from app.services.mcp_reads import ResourceUnavailable, ScopedReads
+from app.services.profile_provenance import save_examples, save_manual
+
+A = Scope.platform("ws_" + "a" * 20, "usr_" + "1" * 22)
+B = Scope.platform(A.workspace_id, "usr_" + "2" * 22)
+C = Scope.platform("ws_" + "b" * 20, A.owner_sub)
+D = Scope.legacy("test-legacy")
+REG = Registration("https://test.invalid", "https://test.invalid/mcp", "demo", "https://test.invalid/return")
+NOW = "2026-01-02T10:00:00+00:00"
+PRIVATE = "untrusted@example.invalid"
+
+
+class DisclosureTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "synthetic.db"
+        self.enterContext(patch.object(settings, "database_path", str(path)))
+        init_database()
+        self.owners = (A, B, C, D)
+        self.auth = Authority(REG, self.owners.__contains__)
+        self.keys = {owner: self.issue(owner) for owner in self.owners}
+        with connection() as db:
+            db.execute("INSERT INTO users(id,name,email,password_hash,created_at) VALUES(?,?,?,?,?)",
+                       (D.user_id, "Test", PRIVATE, "disabled", NOW))
+        self.db = self.enterContext(connection())
+        with self.assertRaises(ValueError):
+            ScopedReads(self.auth, self.db)
+        self.db.execute("PRAGMA query_only=ON")
+        self.service = ScopedReads(self.auth, self.db)
+
+    def issue(self, owner, scopes=SCOPES):
+        verifier = secrets.token_urlsafe(48)
+        base = {"client_id": REG.client_id, "redirect_uri": REG.redirect_uri, "resource": REG.resource}
+        nonce = self.auth.begin(owner, {
+            **base, "response_type": "code", "scope": " ".join(scopes), "state": "test",
+            "code_challenge": s256(verifier), "code_challenge_method": "S256",
+        })
+        _, code = self.auth.consent(owner, nonce, True)
+        return self.auth.exchange({**base, "code": code, "grant_type": "authorization_code",
+                                   "code_verifier": verifier})["access_token"]
+
+    def seed(self, owner, i=0):
+        profile = FinancialProfile(annual_gross_income=99000 + 20000 * i, liquid_cash=101111 + i)
+        save_manual(owner, FinancialProfile.model_validate(profile.model_dump()), confirm=True)
+        search, match = str(uuid4()), str(uuid4())
+        listing = PropertyListing(
+            provider="demo", id=PRIVATE, address=PRIVATE, price=310000 + i, city="Example", state="CT",
+            bedrooms=2, bathrooms=1, property_type="Condo", hoa_monthly=0, hoa_source="unknown",
+        )
+        result = analyze_property(listing, SearchCriteria(location="Example, CT"), profile)
+        result.reasons = [PRIVATE]
+        cols = ", ".join(owner.columns())
+        placeholders = ", ".join("?" for _ in owner.columns())
+        with connection() as db:
+            db.execute(
+                f"INSERT INTO saved_searches (id, {cols}, name, criteria_json, notification_email, "
+                f"created_at, updated_at) VALUES (?, {placeholders}, ?, ?, ?, ?, ?)",
+                (search, *owner.values(), PRIVATE, "{}", PRIVATE if owner == D else None, NOW, NOW),
+            )
+            db.execute(
+                "INSERT INTO listing_matches (id, search_id, provider_listing_id, match_json, "
+                "match_score, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (match, search, PRIVATE, result.model_dump_json(), 98, NOW, NOW),
+            )
+        return search, match, profile
+
+    async def read(self, owner, op, key=None):
+        value = await self.service.call(self.keys[owner], "hearthline_" + op, resource_id=key)
+        wire = value.model_dump_json()
+        for marker in (PRIVATE, self.keys[owner], "liquid_cash", "taxable_investments", "net_worth",
+                       "101111", "snapshot", "notification_email", "owner_sub", "workspace_id"):
+            self.assertNotIn(marker, wire)
+        return value
+
+    async def test_owner_workspace_legacy_and_guessed_ids(self):
+        rows = {owner: self.seed(owner, i) for i, owner in enumerate(self.owners)}
+        with self.assertLogs("hearthline.reads", level="INFO") as logs:
+            for i, owner in enumerate(self.owners):
+                search, match, profile = rows[owner]
+                searches = await self.read(owner, "list_searches")
+                self.assertEqual([str(r.search_id) for r in searches.items], [search])
+                history = await self.read(owner, "get_matches", search)
+                self.assertEqual(history.source, "historical")
+                self.assertEqual(str(history.items[0].match_id), match)
+                self.assertEqual(history.items[0].last_seen_at.isoformat(), NOW)
+                self.assertFalse(history.items[0].active_confirmed)
+                self.assertIsNone(history.items[0].cash_required_usd)
+                detail = (await self.read(owner, "analyze_property", match)).items[0]
+                self.assertEqual(detail.price_usd, 310000 + i)
+                self.assertIsNone(detail.dues_usd)
+                self.assertIsNone(detail.monthly_cost_usd)
+                expected = calculate_affordability(profile).primary
+                budget = await self.read(owner, "get_affordability")
+                self.assertEqual(budget.comfortable_max_usd, expected.comfortable_max)
+                self.assertEqual(budget.stretch_max_usd, expected.stretch_max)
+                self.assertEqual(budget.monthly_budget_usd, expected.monthly_payment_budget)
+                for other in (*[r for o, r in rows.items() if o != owner], (str(uuid4()), str(uuid4()))):
+                    for op, key in zip(("get_matches", "analyze_property"), other):
+                        with self.assertRaises(ResourceUnavailable):
+                            await self.read(owner, op, key)
+        for marker in (PRIVATE, *self.keys.values(), A.owner_sub, A.workspace_id, search, match):
+            self.assertNotIn(marker, "".join(logs.output))
+
+    async def test_absent_and_example_inputs_never_use_fallbacks(self):
+        for expected in ("missing", "unconfirmed"):
+            status = await self.read(A, "get_status")
+            self.assertEqual(status.profile, expected)
+            self.assertIsNone(status.oldest_input_recorded_at)
+            for op in ("get_affordability", "preview_scan"):
+                self.assertEqual((await self.read(A, op)).reason, expected + "_profile")
+            save_examples(A)
+        self.seed(A)
+        status = await self.read(A, "get_status")
+        self.assertIsNotNone(status.oldest_input_recorded_at)
+        self.assertIsNone(status.upstream_as_of)
+
+    async def test_preview_is_read_only_and_revocation_blocks_in_flight_results(self):
+        _, match, _ = self.seed(A)
+        before = list(self.db.iterdump())
+        self.assertTrue((await self.read(A, "preview_scan")).items)
+        self.assertEqual(before, list(self.db.iterdump()))
+        with self.assertRaises(sqlite3.OperationalError):
+            self.db.execute("UPDATE saved_searches SET last_scanned_at=NULL")
+
+        async def revoked(*args):
+            self.auth.revoke_owner(A)
+            return []
+
+        with patch("app.services.mcp_reads.preview_scan", revoked), self.assertRaises(Denied):
+            await self.read(A, "preview_scan")
+        with self.assertRaises(Denied):
+            await self.read(A, "get_status")
+        self.keys[A] = self.issue(A, (SIMULATE, BUDGET))
+        with self.assertRaises(InsufficientScope):
+            await self.read(A, "analyze_property", match)

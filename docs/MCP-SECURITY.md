@@ -37,3 +37,18 @@ The internal analysis lookup returns no profile when any required primary input 
 Confirmation does not consent to sharing. Any future external result must be projected onto allowlisted
 fields, with no raw balances, recipient addresses, imported records or tokens. The adapter does not yet
 have an authorized backend connection.
+
+## Offline owner isolation
+
+`app.services.mcp_reads.ScopedReads` is a backend-only test boundary for the six initial reads.
+It takes an injected query-only SQLite connection. No web or MCP route instantiates it and the
+adapter image excludes it. The tests create temporary records for two platform owners, two
+workspaces and a legacy user. The grant determines the owner for every operation. A scoped join
+selects the parent search before disclosing a match. Property analysis additionally requires
+property-read consent. The service rechecks the token before releasing results.
+
+Searches are capped at 20 and matches at 10. The projections omit names, addresses, recipient
+emails, free text, raw profile values and provider payloads. Historical rows carry last-seen
+times and no active claim. Missing or illustrative primary inputs block personalized calculations.
+Observed membership loss invalidates the grant. Registration changes invalidate pending consent
+and code exchange. These checks do not authorize connecting a live household.
