@@ -153,9 +153,13 @@ async def exercise(binary):
                 return db.execute("SELECT 1 FROM users WHERE id=?", (scope.user_id,)).fetchone() is not None
 
         key = secrets.token_bytes(32)
-        grants = StoredAuthority(registration, active, connection, key)
+
+        def authority():
+            return StoredAuthority(registration, active, connection, key, restore_generation=lambda: 1)
+
+        grants = authority()
         grants.initialize()
-        backend = create_rehearsal(StoredAuthority(registration, active, connection, key), memory)
+        backend = create_rehearsal(authority(), memory)
         await stack.enter_async_context(listener(create_issuer(grants), issuer_socket))
         await stack.enter_async_context(listener(backend, resource))
         proxy_socket.close()

@@ -99,7 +99,7 @@ class BrowserConsentTests(unittest.IsolatedAsyncioTestCase):
         secret = secrets.token_bytes(32)
 
         def independent():
-            return StoredAuthority(REG, self.active.__contains__, connection, secret)
+            return StoredAuthority(REG, self.active.__contains__, connection, secret, restore_generation=lambda: 1)
 
         independent().initialize()
         self.issuer = await self.enterAsyncContext(httpx.AsyncClient(

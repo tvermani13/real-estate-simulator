@@ -24,6 +24,7 @@ class RestartTests(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "synthetic.db"
         self.key = secrets.token_bytes(32)
+        self.generation = 1
         self.now = 10000
         self.active = {OWNER, OTHER}
         self.client = {"client_id": REG.client_id, "resource": REG.resource}
@@ -40,7 +41,7 @@ class RestartTests(unittest.TestCase):
 
     def store(self, reg=REG, key=None):
         return StoredAuthority(reg, self.active.__contains__, self.connect, key or self.key,
-                               clock=lambda: self.now, limit=2)
+                               restore_generation=lambda: self.generation, clock=lambda: self.now, limit=2)
 
     def code(self, owner=OWNER):
         verifier = secrets.token_urlsafe(48)
@@ -134,6 +135,69 @@ class RestartTests(unittest.TestCase):
                 self.store().authorize(tokens["access_token"])
             with self.assertRaises(Denied):
                 self.refresh(tokens)
+
+    def test_snapshot_restore_requires_fresh_consent_even_with_the_original_key(self):
+        running = self.store()
+        tokens = running.exchange(self.code())
+        code = self.code(OTHER)
+        snapshot = self.path.read_bytes()
+        running.revoke_owner(OWNER)
+        with self.assertRaises(Denied):
+            running.authorize(tokens["access_token"])
+
+        # Offline restore of a database that predates the disconnect.
+        self.generation += 1
+        self.path.write_bytes(snapshot)
+        for reader in (running, self.store()):
+            with self.assertRaises(Denied):
+                reader.authorize(tokens["access_token"])
+            with self.assertRaises(Denied):
+                reader.exchange(code)
+            with self.assertRaises(Denied):
+                reader.review(OWNER)
+        with self.assertRaises(Denied):
+            self.refresh(tokens)
+        self.assertEqual(self.path.read_bytes(), snapshot)
+
+        # Use an empty grant store. Existing code and tokens cannot bootstrap it.
+        self.path = self.path.with_name("fresh.db")
+        self.store().initialize()
+        with self.assertRaises(Denied):
+            self.store().exchange(code)
+        with self.assertRaises(Denied):
+            self.refresh(tokens)
+        new = self.store().exchange(self.code())
+        self.assertEqual(self.store().authorize(new["access_token"]), OWNER)
+
+    def test_restore_generation_must_be_current_and_available(self):
+        token = self.store().exchange(self.code())["access_token"]
+        snapshot = self.path.read_bytes()
+        for value in (True, -1, 0, 2**63, None, "1", 1.0):
+            self.generation = value
+            with self.assertRaises(Denied):
+                self.store().authorize(token)
+
+        def unavailable():
+            raise RuntimeError("private restore source")
+
+        self.generation = 1
+        reader = StoredAuthority(REG, self.active.__contains__, self.connect, self.key,
+                                 restore_generation=unavailable, clock=lambda: self.now)
+        with self.assertRaises(Denied) as error:
+            reader.authorize(token)
+        self.assertEqual(str(error.exception), "")
+
+        def advance(_):
+            self.generation += 1
+            return True
+
+        reader = self.store()
+        reader.active_owner = advance
+        with self.assertRaises(Denied):
+            reader.authorize(token)
+        with self.assertRaises(Denied):
+            self.store().authorize(token)
+        self.assertEqual(self.path.read_bytes(), snapshot)
 
     def test_key_registration_clock_and_corrupt_state_fail_closed(self):
         tokens = self.store().exchange(self.code())

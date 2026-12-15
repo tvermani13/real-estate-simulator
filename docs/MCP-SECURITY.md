@@ -87,7 +87,8 @@ adapter image excludes the store and browser services. This is a bounded, single
 test implementation for up to 64 concurrent grants. SQLite serializes each transition.
 The state includes grant and nonce digests, consent, client state, scopes, refresh replay
 history and rate-limit counters. AES-GCM binds it to the exact issuer, resource, client
-and redirect. Tests supply an ephemeral 256-bit key outside the database.
+and redirect, plus a restore generation held outside SQLite. Tests supply an
+ephemeral 256-bit key and a simulated generation source.
 
 A rejection can still consume a code or cancel a grant. A failed or ambiguous membership
 check withdraws that owner's consent and pending requests. A missing table, corrupt
@@ -95,8 +96,18 @@ state, incorrect key or backward clock fails closed. Concurrent refresh reuse re
 the family. A separately constructed issuer can withdraw a grant from the running
 resource. These checks use temporary identities and an injected membership decision.
 Deployment still needs an authenticated, current membership and entitlement source and
-external key custody. Restoring an earlier snapshot with the same key could revive old
-consent. Invalidate the old key and require new consent on restore before any real rollout.
+external key custody. The generation source must be authenticated, current and
+independent of the backup. The store checks it before decryption and again before
+committing. A missing or invalid generation, or a change during an operation, denies
+access. [Restore tests](../backend/tests_mcp/test_grant_restart.py) restore a snapshot
+taken before disconnect and advance the generation. The old code, access token and
+refresh token fail even when the original encryption key is retained.
+
+For a real restore, stop all readers and issuers, advance the generation outside the
+restore set, retire the previous key, provision a new empty grant store and require
+new consent. Never reuse a generation. A restore that rolls back the counter along
+with the database and key can still revive grants. No production coordinator is
+connected. Constant generation values are only used for disposable test databases.
 
 The isolated demo returns static status with market access. The offline backend
 requires both market and affordability scopes before reading any saved profile status.

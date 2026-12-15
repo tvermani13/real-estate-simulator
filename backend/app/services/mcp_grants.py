@@ -9,6 +9,7 @@ import json
 import os
 import time
 from collections import deque
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict
 
@@ -29,10 +30,10 @@ class _State(BaseModel):
 
 
 class StoredAuthority:
-    """Supply a dedicated 256-bit key and a factory for fresh backend transactions."""
+    """Supply a dedicated key and a current generation from outside the restore set."""
 
     def __init__(self, registration: Registration, active_owner, connect, key: bytes, *,
-                 clock=time.time, limit=30):
+                 restore_generation: Callable[[], int], clock=time.time, limit=30):
         if len(key) != 32 or not 1 <= limit <= 30:
             raise ValueError("Invalid grant storage configuration")
         self.registration = registration
@@ -41,18 +42,31 @@ class StoredAuthority:
         self.clock = clock
         self.limit = limit
         self._cipher = AESGCM(key)
-        self._binding = json.dumps(["hearthline-oauth-v1", asdict(registration)], sort_keys=True).encode()
+        self._restore_generation = restore_generation
 
-    def _seal(self, state: _State) -> bytes:
+    def _binding(self) -> bytes:
+        # A cached value would let a running reader accept an older restored grant.
+        try:
+            generation = self._restore_generation()
+        except Exception:
+            raise Denied from None
+        if type(generation) is not int or not 1 <= generation < 2**63:
+            raise Denied
+        return json.dumps(
+            ["hearthline-oauth-v2", asdict(self.registration), generation], sort_keys=True,
+        ).encode()
+
+    def _seal(self, state: _State, binding: bytes) -> bytes:
         nonce = os.urandom(12)
-        return nonce + self._cipher.encrypt(nonce, state.model_dump_json().encode(), self._binding)
+        return nonce + self._cipher.encrypt(nonce, state.model_dump_json().encode(), binding)
 
     def initialize(self):
         # Explicit, once only. A missing or corrupt row must never reset authorization.
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            initial = self._seal(_State(recorded_at=self.clock()), self._binding())
             db.execute("CREATE TABLE mcp_rehearsal (id INTEGER PRIMARY KEY CHECK(id=1), state BLOB NOT NULL)")
-            db.execute("INSERT INTO mcp_rehearsal VALUES(1, ?)", (self._seal(_State(recorded_at=self.clock())),))
+            db.execute("INSERT INTO mcp_rehearsal VALUES(1, ?)", (initial,))
 
     @contextmanager
     def _transaction(self):
@@ -64,9 +78,10 @@ class StoredAuthority:
                 row = db.execute("SELECT state FROM mcp_rehearsal WHERE id=1").fetchone()
                 if not row:
                     raise Denied
+                binding = self._binding()
                 blob = row[0]
                 snapshot = _State.model_validate_json(
-                    self._cipher.decrypt(blob[:12], blob[12:], self._binding)
+                    self._cipher.decrypt(blob[:12], blob[12:], binding)
                 )
                 now = self.clock()
                 if now < snapshot.recorded_at:
@@ -86,7 +101,10 @@ class StoredAuthority:
                     grants=list(auth.grants.values()),
                     usage=[(owner, list(times)) for owner, times in auth.usage.items()],
                 )
-                db.execute("UPDATE mcp_rehearsal SET state=? WHERE id=1", (self._seal(updated),))
+                # Never reseal old grants into a new generation if a restore starts mid-call.
+                if self._binding() != binding:
+                    raise Denied
+                db.execute("UPDATE mcp_rehearsal SET state=? WHERE id=1", (self._seal(updated, binding),))
         except Exception:
             # Storage, key and membership failures must not leak SQL, claims or callback data.
             raise Denied from None
