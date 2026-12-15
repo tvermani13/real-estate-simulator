@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import statistics
 from abc import ABC, abstractmethod
 from collections import defaultdict
@@ -135,12 +136,23 @@ class DemoPropertyProvider(PropertyProvider):
                     property_type=item.property_type,
                     year_built=item.year_built,
                     hoa_monthly=item.hoa,
+                    hoa_source='demo',
                     days_on_market=item.days_on_market,
                     estimated_rent=round(price * item.rent_ratio / 50) * 50,
                     rent_estimate_source="illustrative demo assumption",
                 )
             )
         return listings
+
+
+def reported_fee(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        amount = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
 
 
 class RentCastPropertyProvider(PropertyProvider):
@@ -261,6 +273,7 @@ class RentCastPropertyProvider(PropertyProvider):
                 bedrooms = float(row.get("bedrooms") or 0)
                 rent = medians.get((property_type, round(bedrooms)), fallback_rent)
                 hoa = row.get("hoa") if isinstance(row.get("hoa"), dict) else {}
+                fee = reported_fee(hoa.get("fee"))
                 listings.append(
                     PropertyListing(
                         id=str(row["id"]),
@@ -275,7 +288,8 @@ class RentCastPropertyProvider(PropertyProvider):
                         square_feet=float(row["squareFootage"]) if row.get("squareFootage") else None,
                         property_type=property_type,
                         year_built=int(row["yearBuilt"]) if row.get("yearBuilt") else None,
-                        hoa_monthly=float(hoa.get("fee") or 0),
+                        hoa_monthly=fee,
+                        hoa_source="reported" if fee is not None else "unknown",
                         days_on_market=int(row["daysOnMarket"]) if row.get("daysOnMarket") is not None else None,
                         listed_date=row.get("listedDate"),
                         latitude=float(row["latitude"]) if row.get("latitude") is not None else None,

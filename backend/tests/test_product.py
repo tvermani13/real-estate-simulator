@@ -61,6 +61,8 @@ class ProductEngineTests(unittest.TestCase):
             square_feet=1_700,
             property_type="Single Family",
             estimated_rent=2_650,
+            hoa_monthly=0,
+            hoa_source="verified",
             rent_estimate_source="test",
         )
         match = analyze_property(listing, criteria, profile)
@@ -69,6 +71,24 @@ class ProductEngineTests(unittest.TestCase):
         self.assertIsNotNone(match.metrics.cash_on_cash)
         self.assertIsNotNone(match.metrics.monthly_cashflow)
         self.assertGreater(match.metrics.cash_required, 0)
+
+    def test_missing_fee_is_incomplete_and_reported_zero_is_distinct(self) -> None:
+        provider = RentCastPropertyProvider("test-only")
+        rows = [
+            {"id": str(i), "price": 300_000, "propertyType": "Condo", "hoa": {"fee": fee}}
+            for i, fee in enumerate([None, "", "nan", -5, False, 0, "315"])
+        ]
+        rows.append({"id": "absent", "price": 200_000})
+        provider._get = AsyncMock(return_value=rows)
+        listings = asyncio.run(provider.sale_listings(SearchCriteria(location="Stamford, CT")))
+        self.assertEqual([item.hoa_monthly for item in listings], [None] * 5 + [0, 315, None])
+        self.assertEqual(listings[5].hoa_source, "reported")
+        for purpose in ("primary", "investment"):
+            match = analyze_property(listings[0], SearchCriteria(purpose=purpose, min_match_score=0), FinancialProfile())
+            self.assertEqual(match.verdict, "outside_range")
+            self.assertIsNone(match.metrics.total_monthly_housing_cost)
+            self.assertIsNone(match.metrics.monthly_cashflow)
+            self.assertEqual(match.score, 0)
 
     def test_preview_uses_the_correct_budget_without_mutating_the_search(self) -> None:
         profile = FinancialProfile()

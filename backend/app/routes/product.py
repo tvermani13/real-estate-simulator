@@ -328,14 +328,32 @@ def saved_matches(search_id: str, principal: CurrentPrincipal) -> list[PropertyM
         # The parent is joined under the scope, so a match is never read through a search that moved.
         rows = db.execute(
             f"""
-            SELECT m.match_json FROM listing_matches m
+            SELECT m.match_json, m.last_seen_at FROM listing_matches m
             JOIN saved_searches s ON s.id = m.search_id
             WHERE m.search_id = ? AND {where}
             ORDER BY m.match_score DESC, m.last_seen_at DESC
             """,
             (search_id, *params),
         ).fetchall()
-    return [PropertyMatch.model_validate(json_loads(row["match_json"])) for row in rows]
+    matches = []
+    for row in rows:
+        match = PropertyMatch.model_validate(json_loads(row["match_json"]))
+        match.last_seen_at = row["last_seen_at"]
+        match.historical = True
+        match.is_new = False
+        # Older records collapsed missing fees into zero. Never reuse their old score or yield.
+        if match.listing.hoa_monthly is None or (
+            match.listing.hoa_monthly == 0 and match.listing.hoa_source == "unknown"
+        ):
+            match.listing.hoa_monthly = None
+            match.listing.hoa_source = "unknown"
+            match.metrics.total_monthly_housing_cost = None
+            match.metrics.noi_monthly = match.metrics.monthly_cashflow = None
+            match.metrics.cap_rate = match.metrics.cash_on_cash = match.metrics.dscr = None
+            match.score, match.verdict, match.reasons = 0, "outside_range", []
+            match.warnings = ["Dues are unknown. Recheck this listing before comparing costs or returns."]
+        matches.append(match)
+    return sorted(matches, key=lambda match: match.score, reverse=True)
 
 
 def _acquire_scan_lease(search_id: str) -> str:
@@ -434,9 +452,10 @@ async def _run_scan(
                 ),
             )
             persisted.append(stored_match)
-            if is_new and match.score >= criteria.min_match_score:
+            qualifies = match.listing.hoa_monthly is not None and match.score >= criteria.min_match_score
+            if is_new and qualifies:
                 new_qualifying_count += 1
-            if match.score >= criteria.min_match_score and (is_new or existing["notified_at"] is None):
+            if qualifies and (is_new or existing["notified_at"] is None):
                 pending_notifications.append(stored_match)
         db.execute(
             f"UPDATE saved_searches SET last_scanned_at = ?, updated_at = ? WHERE id = ? AND {owner_where}",
