@@ -1,6 +1,7 @@
 """Persist trusted field origins inside the existing owner-scoped profile JSON."""
 
 import math
+import re
 import sqlite3
 from datetime import datetime
 from dataclasses import dataclass
@@ -52,6 +53,20 @@ class ProfileRecord:
         return self.profile if self.saved and not self.unconfirmed else None
 
 
+def _snapshot_time(value: object, latest: datetime) -> datetime | None:
+    """A source date must be unambiguous and no later than the import."""
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-5][0-9])",
+        value,
+    ):
+        return None
+    try:
+        reported = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return reported if reported <= latest else None
+
+
 def _read(db: sqlite3.Connection, scope: Scope) -> ProfileRecord:
     where, params = scope.match()
     row = db.execute(f"SELECT profile_json FROM financial_profiles WHERE {where}", params).fetchone()
@@ -75,7 +90,14 @@ def _read(db: sqlite3.Connection, scope: Scope) -> ProfileRecord:
             ):
                 origin = origin.model_copy(update={"upstream_as_of": None})
             origins[key] = origin
-    return ProfileRecord(FinancialProfile.model_validate(data), origins, row is not None)
+    profile = FinancialProfile.model_validate(data)
+    # Older imports stored the unvalidated provider date in the profile summary.
+    snap = profile.smart_vault_snapshot
+    if snap:
+        synced = _snapshot_time(snap.synced_at, now)
+        if not synced or not _snapshot_time(snap.as_of, synced):
+            snap.as_of = ""
+    return ProfileRecord(profile, origins, row is not None)
 
 
 def read_profile(scope: Scope) -> ProfileRecord:
@@ -146,21 +168,13 @@ def save_snapshot(scope: Scope, snapshot: dict, *, preserve_overrides: bool, app
                 raise ValueError("Invalid snapshot total")
         if snapshot.get("currency", "USD") != "USD":
             raise ValueError("Unsupported snapshot currency")
+        now = utc_now()
+        as_of = _snapshot_time(snapshot.get("asOf"), now)
         profile, updated, kept, missing = apply_snapshot_to_profile(
-            current.profile, {**snapshot, "totals": totals},
-            preserve_overrides=preserve_overrides, apply_cashflow=apply_cashflow,
+            current.profile, {**snapshot, "totals": totals, "asOf": snapshot["asOf"] if as_of else ""},
+            preserve_overrides=preserve_overrides, apply_cashflow=apply_cashflow, synced_at=now.isoformat(),
         )
         profile = FinancialProfile.model_validate(profile.model_dump())
-        now = utc_now()
-        as_of = None
-        raw_date = snapshot.get("asOf")
-        if isinstance(raw_date, str):
-            try:
-                reported = datetime.fromisoformat(raw_date)
-                if reported.tzinfo is not None and reported <= now:
-                    as_of = reported
-            except ValueError:
-                pass
         for k in mapped.values():
             if k in updated:
                 origins[k] = Origin(source="synced", at=now, upstream_as_of=as_of)

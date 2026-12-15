@@ -221,7 +221,7 @@ async def sync_smart_vault_profile(
     return SmartVaultSyncResponse(
         profile=updated_profile,
         snapshot_id=str(snapshot["snapshotId"]),
-        as_of=str(snapshot.get("asOf", "")),
+        as_of=updated_profile.smart_vault_snapshot.as_of if updated_profile.smart_vault_snapshot else "",
         updated_fields=updated_fields,
         preserved_override_fields=preserved_overrides,
         unknown_fields=unknown_fields,

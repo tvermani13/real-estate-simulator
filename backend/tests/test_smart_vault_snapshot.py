@@ -181,6 +181,34 @@ class SmartVaultSnapshotSyncTests(unittest.TestCase):
         self.assertEqual(sync({"liquidCash": 600}).profile.liquid_cash, 555)
         self.assertEqual(sync({"liquidCash": 600}, preserve=False).origins["liquid_cash"].source, "synced")
 
+    def test_source_date_agrees_across_sync_profile_and_field_review(self):
+        cases = ("2025-04-30T07:08:09.123Z", "2025-04-30T12:38:09+05:30", "2025-04-31T00:00:00Z",
+                 "2999-01-01T00:00:00Z", "2025-04-30", "2025-04-30T12:00:00", "2025-04-30X00:00:00Z",
+                 "2025-04-30T00:00:00+00:80", False, None)
+        for i, date in enumerate(cases):
+            with self.subTest(date=date):
+                snap = {"snapshotId": "example", "asOf": date, "totals": {"liquidCash": 1234}}
+                with patch("app.routes.product.fetch_financial_snapshot", new=AsyncMock(return_value=snap)):
+                    result = self.client.post("/api/profile/sync-smart-vault", json={})
+                self.assertEqual(result.status_code, 200)
+                expected = date if i < 2 else ""
+                self.assertEqual(result.json()["as_of"], expected)
+                self.assertEqual(result.json()["profile"]["smart_vault_snapshot"]["as_of"], expected)
+                saved = self.client.get("/api/profile").json()
+                self.assertEqual(saved["smart_vault_snapshot"]["as_of"], expected)
+                status = self.client.get("/api/profile/smart-vault-status").json()
+                self.assertEqual(status["last_snapshot_as_of"], expected)
+                origin = self.client.get("/api/profile/provenance").json()["fields"]["liquid_cash"]
+                self.assertEqual(origin["source"], "synced")
+                self.assertEqual(bool(origin["upstream_as_of"]), bool(expected))
+
+        # Legacy dates that are in the past now may still postdate the actual import.
+        with connection() as db:
+            db.execute("UPDATE financial_profiles SET profile_json=json_set(profile_json, "
+                       "'$.smart_vault_snapshot.synced_at', '2025-01-01T00:00:00Z', "
+                       "'$.smart_vault_snapshot.as_of', '2025-01-02T00:00:00Z')")
+        self.assertEqual(self.client.get("/api/profile").json()["smart_vault_snapshot"]["as_of"], "")
+
     def test_unsupported_currency_and_malformed_totals_leave_profile_unchanged(self) -> None:
         before = read_profile(self.scope)
         for patch_data in ({"currency": "EUR"}, *({"totals": {"liquidCash": value}}
