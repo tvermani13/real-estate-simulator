@@ -8,7 +8,7 @@ from starlette.requests import Request
 from app.core.auth import current_principal
 from app.core.platform import PlatformGuardMiddleware
 from app.core.scope import Scope
-from app.mcp.authorization import Authority, Denied
+from app.mcp.authorization import GrantAuthority, Denied
 from app.mcp.oauth import issuer_routes
 
 
@@ -22,5 +22,5 @@ def browser_owner(request: Request) -> Scope:
         raise Denied from None
 
 
-def create_issuer(authority: Authority) -> PlatformGuardMiddleware:
+def create_issuer(authority: GrantAuthority) -> PlatformGuardMiddleware:
     return PlatformGuardMiddleware(Starlette(routes=issuer_routes(authority, browser_owner)))

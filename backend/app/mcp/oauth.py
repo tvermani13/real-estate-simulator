@@ -8,7 +8,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from app.mcp.authorization import Authority, BUDGET, Denied, MARKET, PROPERTIES, SCAN, SCOPES, SIMULATE
+from app.mcp.authorization import GrantAuthority, BUDGET, Denied, MARKET, PROPERTIES, SCAN, SCOPES, SIMULATE
 
 DESCRIPTIONS = {
     MARKET: "Read provider status and sample interest rates",
@@ -37,7 +37,9 @@ def parameters(encoded: str, allowed: set[str]) -> dict[str, str]:
 
 
 async def form(request: Request, allowed: set[str]) -> dict[str, str]:
-    if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
+    types = request.headers.getlist("content-type")
+    if (request.url.query or len(types) != 1
+            or types[0].split(";")[0].strip().lower() != "application/x-www-form-urlencoded"):
         raise Denied
     body = bytearray()
     async for part in request.stream():
@@ -62,8 +64,19 @@ def bearer(request: Request) -> str:
     return headers[0][7:]
 
 
+def challenge(authority: GrantAuthority, *, scopes=(), invalid=False) -> str:
+    resource = urlsplit(authority.registration.resource)
+    metadata = f"{resource.scheme}://{resource.netloc}/.well-known/oauth-protected-resource"
+    value = f'Bearer resource_metadata="{metadata}"'
+    if scopes:
+        value += f', error="insufficient_scope", scope="{" ".join(sorted(scopes))}"'
+    elif invalid:
+        value += ', error="invalid_token"'
+    return value
+
+
 class ProtectedMCP:
-    def __init__(self, app, authority: Authority):
+    def __init__(self, app, authority: GrantAuthority):
         self.app = app
         self.authority = authority
 
@@ -72,17 +85,17 @@ class ProtectedMCP:
         try:
             self.authority.authorize(bearer(request))
         except Denied:
-            resource = urlsplit(self.authority.registration.resource)
-            metadata = f"{resource.scheme}://{resource.netloc}/.well-known/oauth-protected-resource"
             response = Response(status_code=401, headers={
-                **NO_STORE, "WWW-Authenticate": f'Bearer resource_metadata="{metadata}"',
+                **NO_STORE, "WWW-Authenticate": challenge(
+                    self.authority, invalid="authorization" in request.headers,
+                ),
             })
             return await response(scope, receive, send)
         scope["hearthline.authority"] = self.authority
         await self.app(scope, receive, send)
 
 
-def resource_routes(authority: Authority) -> list[Route]:
+def resource_routes(authority: GrantAuthority) -> list[Route]:
     reg = authority.registration
 
     async def resource(_):
@@ -97,7 +110,7 @@ def resource_routes(authority: Authority) -> list[Route]:
     ]
 
 
-def issuer_routes(authority: Authority, browser_owner) -> list[Route]:
+def issuer_routes(authority: GrantAuthority, browser_owner) -> list[Route]:
     """Expose on the issuer only. Resolve a verified browser identity on every decision."""
     reg = authority.registration
     if browser_owner is None or urlsplit(reg.issuer).path:
@@ -139,7 +152,7 @@ def issuer_routes(authority: Authority, browser_owner) -> list[Route]:
 
     async def metadata(_):
         return JSONResponse({
-            "issuer": reg.issuer,
+            "issuer": reg.issuer, "authorization_response_iss_parameter_supported": True,
             "authorization_endpoint": reg.issuer + "/authorize",
             "token_endpoint": reg.issuer + "/token",
             "revocation_endpoint": reg.issuer + "/revoke",

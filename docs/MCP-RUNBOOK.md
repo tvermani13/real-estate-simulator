@@ -133,3 +133,9 @@ image tags were absent. The existing frontend, backend and gateway kept their co
 IDs and healthy status. The ordinary web readiness endpoint returned HTTP 200 before,
 during and after the test. Local verification passed 137 backend and 23 MCP tests,
 both tunnel proxy runs and the isolated Compose check.
+
+The Platform key row showed Revoked after cleanup. The local runtime file was removed.
+The temporary tunnel was deleted and the organization reported no tunnels. ChatGPT
+confirmed disconnection and the private demo was deleted from Personal plugins.
+The test conversation remains available to its owner. A future hosted rehearsal needs
+a fresh tunnel, credential and private plugin.

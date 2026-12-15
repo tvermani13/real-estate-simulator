@@ -12,6 +12,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from hmac import compare_digest
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from app.core.scope import Scope
@@ -105,6 +106,19 @@ def s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest(verifier)).rstrip(b"=").decode()
 
 
+class GrantAuthority(Protocol):
+    registration: Registration
+
+    def begin(self, owner: Scope, params: dict[str, str]) -> str: ...
+    def consent(self, owner: Scope, nonce: str, approve: bool) -> tuple[str, str | None]: ...
+    def exchange(self, params: dict[str, str]) -> dict: ...
+    def authorize(self, token: str, operation: str | None = None, *, required=frozenset()) -> Scope: ...
+    def review(self, owner: Scope) -> tuple[list[str], str] | None: ...
+    def disconnect(self, owner: Scope, nonce: str) -> None: ...
+    def revoke_owner(self, owner: Scope) -> None: ...
+    def revoke_token(self, token: str) -> None: ...
+
+
 class Authority:
     def __init__(self, registration: Registration, active_owner, *, clock=time.monotonic, limit=30):
         self.registration = registration
@@ -115,6 +129,16 @@ class Authority:
         self.codes: dict[bytes, Request] = {}
         self.grants: dict[Scope, Grant] = {}
         self.usage: dict[Scope, deque[float]] = {}
+
+    def _current(self, owner: Scope) -> bool:
+        # Unavailable or ambiguous membership must never count as approval.
+        try:
+            if self.active_owner(owner) is True:
+                return True
+        except Exception:
+            pass
+        self.revoke_owner(owner)
+        return False
 
     def _prune(self):
         now = self.clock()
@@ -135,7 +159,7 @@ class Authority:
                 or params.get("code_challenge_method") != "S256"
                 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge)
                 or not 1 <= len(state) <= 512 or not scopes or not scopes <= SCOPES
-                or not self.active_owner(owner) or len(self.pending) + len(self.codes) >= MAX_PENDING):
+                or not self._current(owner) or len(self.pending) + len(self.codes) >= MAX_PENDING):
             raise Denied
         nonce = secrets.token_urlsafe(32)
         self.pending[digest(nonce)] = Request(reg, owner, scopes, challenge, state, self.clock() + 300)
@@ -145,7 +169,7 @@ class Authority:
         self._prune()
         request = self.pending.pop(digest(nonce), None)
         if (not request or request.registration != self.registration or owner != request.owner
-                or not self.active_owner(owner)):
+                or not self._current(owner)):
             raise Denied
         if not approve:
             return request.state, None
@@ -167,7 +191,7 @@ class Authority:
             if (not request or request.registration != reg or params.get("redirect_uri") != reg.redirect_uri
                     or not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier)
                     or not compare_digest(request.challenge, s256(verifier))
-                    or not self.active_owner(request.owner)):
+                    or not self._current(request.owner)):
                 raise Denied
             # At most one active consent per owner for this registered client.
             self.revoke_owner(request.owner)
@@ -183,7 +207,7 @@ class Authority:
                     break
             else:
                 raise Denied
-            if (grant.registration != reg or not self.active_owner(grant.owner)
+            if (grant.registration != reg or not self._current(grant.owner)
                     or len(grant.used) >= 256):
                 self.revoke_owner(grant.owner)
                 raise Denied
@@ -207,7 +231,7 @@ class Authority:
             "expires_in": ttl, "scope": " ".join(sorted(grant.scopes)),
         }
 
-    def authorize(self, token: str, operation: str | None = None) -> Scope:
+    def authorize(self, token: str, operation: str | None = None, *, required=frozenset()) -> Scope:
         self._prune()
         key = digest(token)
         for grant in self.grants.values():
@@ -215,11 +239,13 @@ class Authority:
                 break
         else:
             raise Denied
-        if grant.registration != self.registration or not self.active_owner(grant.owner):
+        if not self._current(grant.owner) or grant.registration != self.registration:
             self.revoke_owner(grant.owner)
             raise Denied
         if self.clock() >= grant.access_expires:
             raise Denied
+        if not required <= grant.scopes:
+            raise InsufficientScope
         if operation is not None:
             if operation not in PERMISSIONS or not PERMISSIONS[operation] <= grant.scopes:
                 raise InsufficientScope
@@ -238,7 +264,7 @@ class Authority:
         grant = self.grants.get(owner)
         if not grant:
             return None
-        if grant.registration != self.registration or not self.active_owner(owner):
+        if grant.registration != self.registration or not self._current(owner):
             self.revoke_owner(owner)
             raise Denied
         nonce = secrets.token_urlsafe(32)

@@ -14,7 +14,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 from app.core.database import json_loads
 from app.engine.affordability import calculate_affordability
 from app.engine.property_matcher import analyze_property
-from app.mcp.authorization import Authority, Denied
+from app.mcp.authorization import BUDGET, Denied, GrantAuthority
 from app.routes.product_models import PropertyMatch, SearchCriteria
 from app.services.profile_provenance import PRIMARY_INPUTS, _read
 from app.services.property_providers import DemoPropertyProvider
@@ -31,6 +31,8 @@ class Closed(BaseModel):
 class Status(Closed):
     provider_mode: Literal["demo"] = "demo"
     profile: Literal["missing", "unconfirmed", "ready"]
+    profile_source: Literal["missing", "unconfirmed", "manual", "synced", "mixed"]
+    manual_overrides: bool
     oldest_input_recorded_at: AwareDatetime | None
     # Confirmation timestamps cannot establish the age of upstream bank data.
     upstream_as_of: AwareDatetime | None = None
@@ -104,14 +106,16 @@ def _listing(match: PropertyMatch, *, key=None, seen=None, derived=False) -> Lis
 
 
 class ScopedReads:
-    def __init__(self, authority: Authority, db: sqlite3.Connection):
+    def __init__(self, authority: GrantAuthority, db: sqlite3.Connection):
         if not db.execute("PRAGMA query_only").fetchone()[0]:
             raise ValueError("Read-only database required")
         self.auth = authority
         self.db = db
 
     async def call(self, token: str, operation: str, *, resource_id: str | None = None):
-        owner = self.auth.authorize(token, operation)
+        # The static market status contains no profile. The backend status does.
+        required = frozenset({BUDGET}) if operation == "hearthline_get_status" else frozenset()
+        owner = self.auth.authorize(token, operation, required=required)
         has_id = operation in {"hearthline_get_matches", "hearthline_analyze_property"}
         if has_id != (resource_id is not None):
             raise ResourceUnavailable
@@ -170,8 +174,13 @@ class ScopedReads:
         record = _read(self.db, owner)
         profile = record.for_analysis()
         if operation == "hearthline_get_status":
+            state = "ready" if profile else ("unconfirmed" if record.saved else "missing")
+            origins = {record.origins[k].source for k in PRIMARY_INPUTS} if profile else set()
+            source = state
+            if profile:
+                source = "manual" if "synced" not in origins else ("synced" if origins == {"synced"} else "mixed")
             return Status(
-                profile="ready" if profile else ("unconfirmed" if record.saved else "missing"),
+                profile=state, profile_source=source, manual_overrides="override" in origins,
                 upstream_as_of=record.oldest_import if profile else None,
                 oldest_input_recorded_at=min(record.origins[k].at for k in PRIMARY_INPUTS) if profile else None,
             )

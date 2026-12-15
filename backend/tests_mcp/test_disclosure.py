@@ -14,7 +14,7 @@ from app.core.database import connection, init_database
 from app.core.scope import Scope
 from app.engine.affordability import calculate_affordability
 from app.engine.property_matcher import analyze_property
-from app.mcp.authorization import Authority, BUDGET, Denied, InsufficientScope, Registration, SCOPES, SIMULATE, s256
+from app.mcp.authorization import Authority, BUDGET, Denied, InsufficientScope, MARKET, Registration, SCOPES, SIMULATE, s256
 from app.routes.product_models import FinancialProfile, PropertyListing, SearchCriteria
 from app.services.mcp_reads import ResourceUnavailable, ScopedReads
 from app.services.profile_provenance import save_examples, save_manual, save_snapshot
@@ -122,6 +122,7 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         for expected in ("missing", "unconfirmed"):
             status = await self.read(A, "get_status")
             self.assertEqual(status.profile, expected)
+            self.assertEqual(status.profile_source, expected)
             self.assertIsNone(status.oldest_input_recorded_at)
             for op in ("get_affordability", "preview_scan"):
                 self.assertEqual((await self.read(A, op)).reason, expected + "_profile")
@@ -129,6 +130,7 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.seed(A)
         status = await self.read(A, "get_status")
         self.assertIsNotNone(status.oldest_input_recorded_at)
+        self.assertEqual(status.profile_source, "manual")
         self.assertIsNone(status.upstream_as_of)
 
     async def test_status_distinguishes_import_date_from_save_time(self):
@@ -143,13 +145,40 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         sync(first, True)
         sync(second, False)
         status = await self.read(A, "get_status")
+        self.assertEqual(status.profile_source, "mixed")
+        self.assertFalse(status.manual_overrides)
         self.assertEqual(status.upstream_as_of, datetime.fromisoformat(first))
         self.assertGreater(status.oldest_input_recorded_at, status.upstream_as_of)
         save_manual(A, FinancialProfile(monthly_take_home_income=6000), confirm=False)
-        self.assertEqual((await self.read(A, "get_status")).upstream_as_of, datetime.fromisoformat(second))
+        status = await self.read(A, "get_status")
+        self.assertEqual(status.upstream_as_of, datetime.fromisoformat(second))
+        self.assertTrue(status.manual_overrides)
         for invalid in ("", "not-a-time", "2999-01-01T00:00:00Z", "2025-02-02"):
             sync(invalid, False)
             self.assertIsNone((await self.read(A, "get_status")).upstream_as_of)
+
+    async def test_market_scope_alone_cannot_read_saved_profile_status(self):
+        self.seed(A)
+        for scopes in ((MARKET,), (BUDGET,)):
+            self.keys[A] = self.issue(A, scopes)
+            with patch("app.services.mcp_reads._read") as lookup, self.assertRaises(InsufficientScope):
+                await self.read(A, "get_status")
+            lookup.assert_not_called()
+        self.keys[A] = self.issue(A, (MARKET, BUDGET))
+        self.assertEqual((await self.read(A, "get_status")).profile_source, "manual")
+
+    async def test_inconsistent_stored_timestamps_never_establish_freshness(self):
+        self.seed(A)
+        save_snapshot(A, {"snapshotId": PRIVATE, "asOf": NOW, "totals": {"liquidCash": 77777}},
+                      apply_cashflow=False, preserve_overrides=True)
+        with connection() as db:
+            db.execute("UPDATE financial_profiles SET profile_json=json_set(profile_json, "
+                       "'$._provenance_v1.liquid_cash.upstream_as_of', '2999-01-02T00:00:00Z')")
+        self.assertIsNone((await self.read(A, "get_status")).upstream_as_of)
+        with connection() as db:
+            db.execute("UPDATE financial_profiles SET profile_json=json_set(profile_json, "
+                       "'$._provenance_v1.liquid_cash.at', '2999-01-02T00:00:00Z')")
+        self.assertEqual((await self.read(A, "get_affordability")).reason, "unconfirmed_profile")
 
     async def test_preview_is_read_only_and_revocation_blocks_in_flight_results(self):
         _, match, _ = self.seed(A)

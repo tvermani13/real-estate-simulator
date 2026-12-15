@@ -20,8 +20,7 @@ credential cancels the owner's grant and pending flows. Starting another session
 The in-memory authority belongs to one event loop and loses grants when restarted. Do not deploy it
 as a shared issuer. The production identity provider, current membership check, durable consent and
 revocation across restarts, external browser reachability and a registered ChatGPT callback remain
-release gates. The browser
-session is for consent only. The MCP endpoint accepts only an authorized bearer in protected mode.
+release gates for production. The browser session is for consent only. The MCP endpoint accepts only an authorized bearer in protected mode.
 A platform header at the MCP resource is rejected. Authorization cannot fall back to a session cookie.
 See [OpenAI plugin authentication](https://developers.openai.com/plugins/build/auth) and
 [OAuth security guidance](https://www.rfc-editor.org/rfc/rfc9700.html).
@@ -80,3 +79,34 @@ withdraw the current grant. A disconnect form expires in five minutes or at gran
 comes first. The form cannot revoke another owner's session or a replacement grant. Disconnect
 removes access, refresh and pending approvals, and does not erase previous ChatGPT responses.
 The resource checks the grant again before returning results. No profile is reachable in this flow.
+
+## Restart and permission checks
+
+The optional backend-only `StoredAuthority` uses an explicitly initialized SQLite table
+in a disposable database. The web service has no migration or route for it. The
+adapter image excludes the store and browser services. This is a bounded, single-client
+test implementation for up to 64 concurrent grants. SQLite serializes each transition.
+The state includes grant and nonce digests, consent, client state, scopes, refresh replay
+history and rate-limit counters. AES-GCM binds it to the exact issuer, resource, client
+and redirect. Tests supply an ephemeral 256-bit key outside the database.
+
+A rejection can still consume a code or cancel a grant. A failed or ambiguous membership
+check withdraws that owner's consent and pending requests. A missing table, corrupt
+state, incorrect key or backward clock fails closed. Concurrent refresh reuse revokes
+the family. A separately constructed issuer can withdraw a grant from the running
+resource. These checks use temporary identities and an injected membership decision.
+Deployment still needs an authenticated, current membership and entitlement source and
+external key custody. Restoring an earlier snapshot with the same key could revive old
+consent. Invalidate the old key and require new consent on restore before any real rollout.
+
+The isolated marketplace demo returns static status with market access. The offline backend
+requires both market and affordability scopes before reading any saved profile status.
+It distinguishes missing, unconfirmed, manual, synced and mixed inputs. Overrides are
+flagged separately. A future recording time invalidates that input and a source timestamp
+later than its recording cannot establish freshness.
+
+The issuer advertises issuer identification, and both approval and denial callbacks
+return the exact issuer. The local client checks it before exchange. Tool-level
+insufficient-scope errors carry a resource metadata challenge with just the required
+permissions. See [OpenAI authentication guidance](https://developers.openai.com/plugins/build/auth).
+Use the actual private plugin's registered callback for a future hosted run.

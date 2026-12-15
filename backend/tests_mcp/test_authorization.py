@@ -93,11 +93,18 @@ class OAuthTests(unittest.TestCase):
         self.assertEqual(resource["resource"], REG.resource)
         metadata = self.client.get("/.well-known/oauth-authorization-server").json()
         self.assertEqual(metadata["code_challenge_methods_supported"], ["S256"])
+        self.assertIs(metadata["authorization_response_iss_parameter_supported"], True)
         tokens = self.issue()
         access = tokens["access_token"]
         self.assertEqual(self.call(access, **{"X-Platform-Context": "invalid"}).status_code, 401)
         self.assertEqual(self.call(tokens["refresh_token"]).status_code, 401)
-        self.assertTrue(self.call(access, "hearthline_preview_scan").json()["result"]["isError"])
+        denied = self.call(access, "hearthline_preview_scan").json()["result"]
+        self.assertTrue(denied["isError"])
+        challenge, = denied["_meta"]["mcp/www_authenticate"]
+        self.assertIn('error="insufficient_scope"', challenge)
+        self.assertIn(f'scope="{BUDGET} {SCAN}"', challenge)
+        self.assertIn(f'resource_metadata="{ORIGIN}/.well-known/oauth-protected-resource"', challenge)
+        self.assertNotIn(access, challenge)
         result = self.call(access).json()["result"]["structuredContent"]
         self.assertIs(result["personalized_access"], False)
         self.assertEqual(self.auth.authorize(access), A)
@@ -132,6 +139,7 @@ class OAuthTests(unittest.TestCase):
         self.assertEqual(self.decide(nonce, origin="https://third.invalid").status_code, 400)
         deny = self.decide(nonce, "deny")
         self.assertIn("error=access_denied", deny.headers["location"])
+        self.assertEqual(parse_qs(urlsplit(deny.headers["location"]).query)["iss"], [REG.issuer])
         self.assertEqual(self.decide(nonce).status_code, 400)
         for other in (B, C, LEGACY):
             self.owner = A
@@ -152,6 +160,13 @@ class OAuthTests(unittest.TestCase):
         params = self.exchange_params()
         self.assertEqual(self.client.post("/token", data=params).status_code, 200)
         self.assertEqual(self.client.post("/token", data=params).status_code, 400)
+
+    def test_token_endpoint_requires_unambiguous_form_only(self):
+        params = self.exchange_params()
+        self.assertEqual(self.client.post("/token?scope=extra", data=params).status_code, 400)
+        types = [("content-type", "application/x-www-form-urlencoded")] * 2
+        self.assertEqual(self.client.post("/token", data=params, headers=types).status_code, 400)
+        self.assertEqual(self.client.post("/token", data=params).status_code, 200)
 
     def test_expiry_rotation_replay_and_revocation(self):
         first = self.issue()

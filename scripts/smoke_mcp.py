@@ -104,7 +104,8 @@ async def consent_and_rotate(reg: Registration) -> str:
         if (await client.post("/mcp")).status_code != 404:
             raise RuntimeError("MCP leaked onto the issuer listener")
         metadata = (await client.get("/.well-known/oauth-authorization-server")).json()
-        if resource["resource"] != reg.resource or metadata["issuer"] != reg.issuer:
+        if (resource["resource"] != reg.resource or metadata["issuer"] != reg.issuer
+                or metadata.get("authorization_response_iss_parameter_supported") is not True):
             raise RuntimeError("Discovery binding mismatch")
         common = {"client_id": reg.client_id, "resource": reg.resource}
         page = await client.get("/authorize", params={
@@ -118,7 +119,8 @@ async def consent_and_rotate(reg: Registration) -> str:
                                      data={"nonce": nonce[1], "decision": "allow"})
         target = urlsplit(redirect.headers["location"])
         result = parse_qs(target.query)
-        if target._replace(query="").geturl() != reg.redirect_uri or result.get("state") != [state]:
+        if (target._replace(query="").geturl() != reg.redirect_uri or result.get("state") != [state]
+                or result.get("iss") != [reg.issuer]):
             raise RuntimeError("Consent redirect mismatch")
         first = (await client.post("/token", data={
             **common, "grant_type": "authorization_code", "code": result["code"][0],

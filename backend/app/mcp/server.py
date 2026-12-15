@@ -14,7 +14,7 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 
 from app.mcp import contracts, oauth, tools
-from app.mcp.authorization import Authority, Denied, InsufficientScope, QuotaExceeded, PERMISSIONS
+from app.mcp.authorization import GrantAuthority, Denied, InsufficientScope, QuotaExceeded, PERMISSIONS
 
 audit = logging.getLogger("hearthline.synthetic")
 
@@ -72,8 +72,11 @@ async def list_tools() -> list[types.Tool]:
     ]
 
 
-def error(message: str) -> types.CallToolResult:
-    return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=message)])
+def error(message: str, challenge: str | None = None) -> types.CallToolResult:
+    return types.CallToolResult(
+        isError=True, content=[types.TextContent(type="text", text=message)],
+        **({"_meta": {"mcp/www_authenticate": [challenge]}} if challenge else {}),
+    )
 
 
 # Validate locally so schema errors cannot echo caller-provided keys or values.
@@ -97,9 +100,9 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
         except QuotaExceeded:
             return error("Request limit reached. Retry in a minute.")
         except InsufficientScope:
-            return error("Additional consent required.")
+            return error("Additional consent required.", oauth.challenge(authority, scopes=PERMISSIONS[name]))
         except Denied:
-            return error("Authorization required.")
+            return error("Authorization required.", oauth.challenge(authority, invalid=True))
     try:
         parsed = inputs.model_validate(arguments) if inputs else None
     except ValidationError:
@@ -111,7 +114,7 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
         if authority is not None:
             authority.authorize(oauth.bearer(request))
     except Denied:
-        return error("Authorization required.")
+        return error("Authorization required.", oauth.challenge(authority, invalid=True) if authority else None)
     except Exception:
         # The SDK would otherwise include exception text in the tool result.
         audit.warning("Synthetic calculation failed for %s", name)
@@ -120,7 +123,7 @@ async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
     return payload
 
 
-def create_app(*, authority: Authority | None = None) -> Starlette:
+def create_app(*, authority: GrantAuthority | None = None) -> Starlette:
     manager = StreamableHTTPSessionManager(
         app=server,
         stateless=True,

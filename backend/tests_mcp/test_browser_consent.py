@@ -19,6 +19,7 @@ from app.main import app
 from app.mcp.authorization import Authority, BUDGET, Denied, MARKET, Registration, s256
 from app.mcp.server import create_app
 from app.services.mcp_consent import create_issuer
+from app.services.mcp_grants import StoredAuthority
 from app.services.mcp_reads import ScopedReads
 from tests.test_platform_context import KEY, NOW, SUB_1, SUB_2, WS_A, WS_B, context
 
@@ -93,6 +94,41 @@ class BrowserConsentTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    async def test_separate_issuer_and_resource_observe_durable_disconnect(self):
+        secret = secrets.token_bytes(32)
+
+        def independent():
+            return StoredAuthority(REG, self.active.__contains__, connection, secret)
+
+        independent().initialize()
+        self.issuer = await self.enterAsyncContext(httpx.AsyncClient(
+            base_url=ISSUER, transport=httpx.ASGITransport(app=create_issuer(independent())),
+            cookies=self.account.cookies,
+        ))
+        credentials = await self.issue()
+        api = create_app(authority=independent())
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "hearthline_get_status", "arguments": {}}}
+        headers = {"authorization": "Bearer " + credentials["access_token"],
+                   "accept": "application/json, text/event-stream"}
+        async with api.router.lifespan_context(api), httpx.AsyncClient(
+            base_url=REG.resource.removesuffix("/mcp"), transport=httpx.ASGITransport(app=api),
+        ) as resource:
+            before = await resource.post("/mcp", headers=headers, json=request)
+            self.assertEqual(before.status_code, 200)
+            self.assertFalse(before.json()["result"]["structuredContent"]["personalized_access"])
+            path = "/connections"
+            nonce = await self.nonce(path)
+            # Restart the issuer between rendering and submitting the disconnect form.
+            self.issuer = await self.enterAsyncContext(httpx.AsyncClient(
+                base_url=ISSUER, transport=httpx.ASGITransport(app=create_issuer(independent())),
+                cookies=self.account.cookies,
+            ))
+            self.assertEqual((await self.decide(nonce, path)).status_code, 303)
+            self.assertEqual((await resource.post("/mcp", headers=headers, json=request)).status_code, 401)
+            with self.assertRaises(Denied):
+                independent().authorize(credentials["access_token"])
 
     async def test_signed_context_is_decisive_even_with_valid_cookie(self):
         for header in ("", "invalid", context(aud="other")):

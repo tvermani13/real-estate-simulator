@@ -59,14 +59,22 @@ def _read(db: sqlite3.Connection, scope: Scope) -> ProfileRecord:
     raw = data.pop(KEY, {})
     origins = {k: Origin(source="missing") for k in FIELDS}
     # Pre-existing rows and supplied snapshot metadata alone cannot establish provenance.
+    now = utc_now()
     if isinstance(raw, dict):
         for key in FIELDS.intersection(data, raw):
             try:
                 origin = Origin.model_validate(raw[key])
             except ValidationError:
                 continue
-            if origin.at is not None or origin.source == "example":
-                origins[key] = origin
+            if origin.at is None and origin.source != "example":
+                continue
+            if origin.at is not None and origin.at > now:
+                continue
+            if origin.upstream_as_of is not None and (
+                origin.source != "synced" or origin.at is None or origin.upstream_as_of > origin.at
+            ):
+                origin = origin.model_copy(update={"upstream_as_of": None})
+            origins[key] = origin
     return ProfileRecord(FinancialProfile.model_validate(data), origins, row is not None)
 
 
