@@ -65,6 +65,19 @@ class TransitTests(unittest.IsolatedAsyncioTestCase):
         denied = await screen_condos(rows, facts, self.router, stations=self.stations, allow_coops=True)
         self.assertFalse(denied.eligible)
 
+    async def test_reported_dues_require_an_identical_documented_amount(self):
+        row = self.match("reported", hoa_source="reported")
+        for fee, record, expected in ((None, "ledger", False), (201, "ledger", False),
+                                      (200, "  ", False), (200, "ledger", True)):
+            with self.subTest(fee=fee, record=record):
+                facts = replace(self.facts, verified_monthly_dues=fee, dues_record=record)
+                result = await screen_condos([row], {("fixture", "reported"): facts}, self.router,
+                                             stations=self.stations)
+                self.assertEqual(bool(result.eligible), expected)
+                if not expected:
+                    self.assertIn("dues", result.review[0].unresolved)
+        self.assertEqual(row.listing.hoa_source, "reported")
+
     async def test_driving_results_never_count_as_a_walk(self):
         for mode, expected in [("driving", None), ("walking", 612)]:
             response = httpx.Response(200, request=httpx.Request("GET", "http://127.0.0.1"), json={

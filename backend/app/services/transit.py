@@ -77,6 +77,7 @@ class Evidence:
     ownership_record: str | None = None
     leasing_record: str | None = None
     dues_record: str | None = None
+    verified_monthly_dues: float | None = None
     assessment_record: str | None = None
     fee_inclusions: str | None = None
     tax_record: str | None = None
@@ -100,6 +101,22 @@ class Screening:
     truncated: bool = False
 
 
+def _documented(value: str | None) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _dues_supported(item, facts: Evidence, demo: bool) -> bool:
+    if item.hoa_monthly is None or not _documented(facts.dues_record):
+        return False
+    if demo and item.hoa_source == "demo":
+        return True
+    recorded = facts.verified_monthly_dues
+    if recorded is None:
+        return item.hoa_source == "verified"
+    return (item.hoa_source in {"reported", "verified"} and type(recorded) in (int, float)
+            and math.isfinite(recorded) and recorded >= 0 and recorded == item.hoa_monthly)
+
+
 async def screen_condos(
     matches: list[PropertyMatch], records: dict[tuple[str, str], Evidence],
     router: PedestrianRouter, *, stations: dict[str, Station] | None = None,
@@ -115,7 +132,7 @@ async def screen_condos(
     for match in matches:
         item = match.listing
         facts = records.get((item.provider, item.id), Evidence())
-        flexible = facts.flexible_subletting is True and bool(facts.leasing_record)
+        flexible = facts.flexible_subletting is True and _documented(facts.leasing_record)
         if (facts.luxury is True or (item.hoa_monthly is not None and item.hoa_monthly > max_dues)
                 or (facts.ownership == "coop" and not (allow_coops and flexible))
                 or item.property_type.casefold() not in {"condo", "co-op", "coop"}):
@@ -128,15 +145,16 @@ async def screen_condos(
                          and ((item.property_type.casefold() == "condo") == (facts.ownership == "condo")),
             "luxury": facts.luxury is False and facts.luxury_record,
             "leasing": facts.flexible_subletting is not None and facts.leasing_record,
-            "dues": item.hoa_monthly is not None and (item.hoa_source == "verified" or (demo and item.hoa_source == "demo")) and facts.dues_record,
+            "dues": _dues_supported(item, facts, demo),
             "assessments": facts.assessment_record, "fee inclusions": facts.fee_inclusions,
             "taxes": facts.tax_record, "station service": station and station.service_evidence,
             "availability": not match.historical and (item.provider != "demo" or demo),
             "housing cost": match.metrics.total_monthly_housing_cost is not None,
         }
-        unresolved = [label for label, confirmed in checks.items() if not confirmed]
+        unresolved = [label for label, confirmed in checks.items()
+                      if confirmed is not True and not _documented(confirmed)]
         minutes = None
-        if not station or not station.entrance or not station.entrance_evidence:
+        if not station or not station.entrance or not _documented(station.entrance_evidence):
             unresolved.append("station entrance")
         elif item.latitude is None or item.longitude is None:
             unresolved.append("location")

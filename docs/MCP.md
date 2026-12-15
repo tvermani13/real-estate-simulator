@@ -59,8 +59,27 @@ and walking times are invented. No tools on this server can read the application
 The provider implementation budgets at most eight requests across four markets, reports
 coverage per city and separates quota, timeout and incomplete results from empty inventory.
 The optional local pedestrian router requires a foot-routing graph and verified station
-entrances. Stop coordinates alone do not qualify a walk. Live listing licenses, active service,
+entrances. Stop coordinates alone do not qualify a walk. Live listing licenses, actual train operations,
 entrance and property evidence, municipal records and unit rents remain unverified.
+A reported fee needs an independently recorded, matching monthly amount before the transit
+screen can accept it. Blank evidence and conflicting amounts keep the property under review.
+
+### Check scheduled train service
+
+Download the Metro-North Railroad schedule from [MTA developer resources](https://www.mta.info/developers).
+Pass the local archive and service date to the offline checker. The example uses Grand Central
+as a sample destination. Choose another scheduled stop with `--destination-id`.
+
+```bash
+PYTHONPATH=backend .venv/bin/python -m app.services.rail_schedule /path/to/gtfsmnr.zip 2026-12-15
+```
+
+For December 15, 2026, the tested snapshot contained scheduled direct rail trips to Grand Central
+from all four station stops. The command reports a digest, destination, date and counts. It
+checks service exceptions, stop order and passenger pickup and drop-off permissions. No
+schedule for a date is an error. A station without a qualifying trip receives no service
+evidence. This snapshot had no station entrance rows, so a timetable alone cannot qualify a
+walk. No feed is bundled with the plugin. Its example walk times remain synthetic.
 
 ## Decision and baseline
 
