@@ -34,6 +34,35 @@ With tunnel-client v0.0.23 the local proxy passed this exercise. A separate doct
 probe attempted TCP instead of reaching the socket. The earlier hosted demo used TCP.
 Require a separate hosted socket test before depending on this configuration.
 
+## Signed-out HTTPS pilot
+
+`make smoke-tunnel` also runs [the HTTPS pilot](../scripts/smoke_mcp_pilot.py).
+It generates a disposable loopback certificate trusted only by the test clients.
+It starts signed out, submits a one-time code, approves access, exchanges and
+rotates credentials, runs both comparison scenarios and disconnects. It checks
+the login file disappears and the old token receives HTTP 401. It uses an HTTP
+client to submit browser forms. This does not verify ChatGPT sign-in.
+
+[The staging launcher](../scripts/stage_mcp.py) is separate from the web app
+and both Docker services. It serves only the protected thirteen-tool synthetic
+catalog. It cannot select a household or a provider. For a future authorized
+pilot use `PYTHONPATH=backend .venv/bin/python scripts/stage_mcp.py --help`.
+It requires an approved HTTPS issuer origin, a matching certificate and key
+outside the checkout, and the registered resource, public client ID and exact
+ChatGPT callback. The launcher binds the TLS issuer and MCP resource only to
+loopback on ports 9443 and 8765 respectively. It creates no hosted resources
+and makes no changes to ingress. Keep proxy headers disabled and preserve
+the registered Host and HTTPS scheme. Keep query strings, headers and request
+bodies out of any upstream logs. Do not reuse the ordinary no-auth overlay.
+
+The issuer prints a path in a private temporary directory. The operator enters
+the single-use code from that file directly in the sign-in page. Keep it out of
+chat, logs and shell history. It expires after five minutes or first use. A
+browser form expires after two minutes. Granting consent requires a separate
+decision. Use `/connections` in the same browser to disconnect. Stop both
+listeners with Ctrl-C. The pilot ends within 30 minutes and keeps no durable
+grants. Revoke any separately provisioned tunnel credentials after the test.
+
 ## Interactive OAuth check
 
 Run `PYTHONPATH=backend .venv/bin/python scripts/smoke_mcp_browser.py` locally. Open the

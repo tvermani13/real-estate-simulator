@@ -150,13 +150,14 @@ async def require_challenge(client, endpoint, token=None):
     return match[1]
 
 
-async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None, scopes=SCOPES) -> str:
+async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None, scopes=SCOPES,
+                             verify=True, sign_in=None) -> str:
     """Follow the pre-registered public client flow without printing codes, redirects or tokens."""
     verifier = secrets.token_urlsafe(48)
     state = secrets.token_urlsafe(24)
     async with (
-        httpx.AsyncClient(base_url=reg.issuer, trust_env=False) as client,
-        httpx.AsyncClient(base_url=reg.issuer, trust_env=False, cookies=cookies) as browser,
+        httpx.AsyncClient(base_url=reg.issuer, trust_env=False, verify=verify) as client,
+        httpx.AsyncClient(base_url=reg.issuer, trust_env=False, verify=verify, cookies=cookies) as browser,
     ):
         discovery = await require_challenge(client, reg.resource)
         url = urlsplit(reg.resource)
@@ -185,6 +186,8 @@ async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None, 
             if wrong.status_code != 400:
                 raise RuntimeError("Consent accepted the upstream URL")
         page = await browser.get("/authorize", params=params)
+        if sign_in:
+            page = await sign_in(browser, page)
         nonce = re.search(r'name="nonce" value="([^"]+)"', page.text)
         if not nonce:
             raise RuntimeError("Missing consent form")
@@ -221,8 +224,9 @@ async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None, 
 
 
 @asynccontextmanager
-async def listener(app, sock):
-    config = uvicorn.Config(app, log_level="error", access_log=False, proxy_headers=False)
+async def listener(app, sock, *, certificate=None, private_key=None):
+    config = uvicorn.Config(app, interface="asgi3", log_level="error", access_log=False, proxy_headers=False,
+                            ssl_certfile=certificate, ssl_keyfile=private_key)
     server = uvicorn.Server(config)
     task = asyncio.create_task(server.serve(sockets=[sock]))
     try:
@@ -231,7 +235,7 @@ async def listener(app, sock):
                 await task
                 raise RuntimeError("Loopback listener failed to start")
             await asyncio.sleep(0.01)
-        yield
+        yield server
     finally:
         server.should_exit = True
         await task

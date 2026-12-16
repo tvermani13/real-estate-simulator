@@ -44,7 +44,7 @@ trap cleanup EXIT
 from importlib.util import find_spec
 assert not any(find_spec("app.core." + name) for name in ("config", "database", "auth"))
 assert not any(find_spec("app.services." + name) for name in
-               ("mcp_rehearsal", "mcp_grants", "mcp_reads", "mcp_consent", "profile_provenance"))
+               ("mcp_pilot", "mcp_rehearsal", "mcp_grants", "mcp_reads", "mcp_consent", "profile_provenance"))
 '
 # The dev proxy replaces the hosted command. Run doctor with the original flags too.
 # Use only a disposable placeholder and the already isolated synthetic listener.

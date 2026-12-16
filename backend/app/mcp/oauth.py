@@ -119,7 +119,16 @@ def resource_routes(authority: GrantAuthority) -> list[Route]:
     ]
 
 
-def issuer_routes(authority: GrantAuthority, browser_owner) -> list[Route]:
+def authorization_parameters(request: Request) -> dict[str, str]:
+    if len(request.url.query) > 4096:
+        raise Denied
+    return parameters(request.url.query, {
+        "response_type", "client_id", "redirect_uri", "scope", "resource",
+        "state", "code_challenge", "code_challenge_method",
+    })
+
+
+def issuer_routes(authority: GrantAuthority, browser_owner, *, pilot=False) -> list[Route]:
     """Expose on the issuer only. Resolve a verified browser identity on every decision."""
     reg = authority.registration
     if browser_owner is None or urlsplit(reg.issuer).path:
@@ -183,16 +192,13 @@ def issuer_routes(authority: GrantAuthority, browser_owner) -> list[Route]:
             "scopes_supported": sorted(SCOPES),
         })
 
+    lifetime = "until the pilot stops (at most 30 minutes)" if pilot else "up to eight hours"
+
     async def consent(request: Request):
         try:
             owner = principal(request)
             if request.method == "GET":
-                if len(request.url.query) > 4096:
-                    raise Denied
-                params = parameters(request.url.query, {
-                    "response_type", "client_id", "redirect_uri", "scope", "resource",
-                    "state", "code_challenge", "code_challenge_method",
-                })
+                params = authorization_parameters(request)
                 nonce = authority.begin(owner, params)
                 scopes = "".join(
                     f"<li>{DESCRIPTIONS[name]} <code>{html.escape(name)}</code></li>"
@@ -201,7 +207,7 @@ def issuer_routes(authority: GrantAuthority, browser_owner) -> list[Route]:
                 return HTMLResponse(
                     f"<h1>Connect {html.escape(reg.client_id)} to the Hearthline demo?</h1>"
                     f"<p>Requested permissions</p><ul>{scopes}</ul>"
-                    "<p>Access lasts up to eight hours. You can disconnect under Connections.</p>"
+                    f'<p>Access lasts {lifetime}. You can disconnect under <a href="/connections">Connections</a>.</p>'
                     "<p>ChatGPT can receive synthetic results only. No household data or writes.</p>"
                     '<form method="post" action="/authorize">'
                     f'<input type="hidden" name="nonce" value="{nonce}">'

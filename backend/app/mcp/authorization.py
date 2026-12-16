@@ -106,6 +106,20 @@ def s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest(verifier)).rstrip(b"=").decode()
 
 
+def authorization_request(reg: Registration, params: dict[str, str]) -> tuple[frozenset[str], str, str]:
+    """Validate the full request before sign-in and again before showing consent."""
+    challenge = params.get("code_challenge", "")
+    scopes = frozenset(params.get("scope", "").split())
+    state = params.get("state", "")
+    if (params.get("response_type") != "code" or params.get("client_id") != reg.client_id
+            or params.get("resource") != reg.resource or params.get("redirect_uri") != reg.redirect_uri
+            or params.get("code_challenge_method") != "S256"
+            or not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge)
+            or not 1 <= len(state) <= 512 or not scopes or not scopes <= SCOPES):
+        raise Denied
+    return scopes, challenge, state
+
+
 class GrantAuthority(Protocol):
     registration: Registration
 
@@ -151,15 +165,8 @@ class Authority:
     def begin(self, owner: Scope, params: dict[str, str]) -> str:
         self._prune()
         reg = self.registration
-        challenge = params.get("code_challenge", "")
-        scopes = frozenset(params.get("scope", "").split())
-        state = params.get("state", "")
-        if (params.get("response_type") != "code" or params.get("client_id") != reg.client_id
-                or params.get("resource") != reg.resource or params.get("redirect_uri") != reg.redirect_uri
-                or params.get("code_challenge_method") != "S256"
-                or not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge)
-                or not 1 <= len(state) <= 512 or not scopes or not scopes <= SCOPES
-                or not self._current(owner) or len(self.pending) + len(self.codes) >= MAX_PENDING):
+        scopes, challenge, state = authorization_request(reg, params)
+        if not self._current(owner) or len(self.pending) + len(self.codes) >= MAX_PENDING:
             raise Denied
         nonce = secrets.token_urlsafe(32)
         self.pending[digest(nonce)] = Request(reg, owner, scopes, challenge, state, self.clock() + 300)

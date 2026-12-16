@@ -127,7 +127,10 @@ A temporary DGX rehearsal on December 15, 2026 verified workspace association, t
 three synthetic tools and a new ChatGPT conversation. The isolated service was stopped
 and ordinary web readiness remained healthy. See the [runbook](MCP-RUNBOOK.md) for evidence.
 
-The three static examples ran without user authentication. The local protected tests
+The three static examples ran without user authentication. The separate
+[HTTPS pilot](MCP-RUNBOOK.md#signed-out-https-pilot) passed both comparison
+scenarios locally through the development proxy. Its one-time test identity
+has no access to Hearthline accounts. The local protected tests
 use the official client with an in-memory queue. The local Compose rollback retained one authenticated
 web session throughout. Hosted OAuth and the production overlay still require separate acceptance. Complete the
 [authorization and profile checks](MCP-SECURITY.md) with a reachable issuer and synthetic
