@@ -12,6 +12,7 @@ import json
 import tempfile
 import time
 import unittest
+from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -109,6 +110,27 @@ class PlatformContextTests(unittest.TestCase):
         from app.core.database import connection
         with connection() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM users").fetchone()[0], 0)
+
+    def test_server_sync_requires_both_verified_workspace_and_subject(self):
+        status = "/api/profile/smart-vault-status"
+        sync = "/api/profile/sync-smart-vault"
+        fetch = AsyncMock(return_value={"snapshotId": "example", "totals": {"liquidCash": 300}})
+        with patch.multiple(settings, smart_vault_url="https://example.invalid", smart_vault_api_token="demo",
+                            smart_vault_token_owner=f"platform:{WS_A}:{SUB_1}"), patch(
+            "app.routes.product.fetch_financial_snapshot", new=fetch,
+        ):
+            for ws, sub in ((WS_A, SUB_2), (WS_B, SUB_1)):
+                self.assertFalse(self.get(status, context(ws, sub)).json()["has_server_token"])
+                refused = self.write("POST", sync, context(ws, sub), {"workspace_id": WS_A, "owner_sub": SUB_1})
+                self.assertEqual(refused.status_code, 401)
+            fetch.assert_not_awaited()
+            self.assertTrue(self.get(status, context()).json()["has_server_token"])
+            self.assertEqual(self.write("POST", sync, context(), {}).status_code, 200)
+            fetch.assert_awaited_once()
+            self.assertEqual(fetch.await_args.kwargs["access_token"], "demo")
+            self.assertEqual(self.get("/api/profile", context()).json()["liquid_cash"], 300)
+            for ws, sub in ((WS_A, SUB_2), (WS_B, SUB_1)):
+                self.assertFalse(self.get("/api/profile/provenance", context(ws, sub)).json()["saved"])
 
     def test_refused_contexts_answer_with_the_contract_code(self) -> None:
         cases = [

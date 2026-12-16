@@ -1,0 +1,14 @@
+# Test override only. Never contact the hosted service or mount a runtime key.
+services:
+  mcp-tunnel:
+    secrets: !reset []
+    environment: !reset {}
+    restart: "no"
+    command:
+      - dev
+      - proxy
+      - --mcp-server-url=http://127.0.0.1:8765/mcp
+      - --health-listen-addr=127.0.0.1:8080
+      - --listen=127.0.0.1:0
+      - --url-file=/tmp/ready.json
+      - --duration=120s

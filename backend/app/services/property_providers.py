@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import statistics
 from abc import ABC, abstractmethod
 from collections import defaultdict
@@ -8,7 +9,6 @@ from typing import Any
 
 import httpx
 
-from app.core.config import settings
 from app.routes.product_models import PropertyListing, SearchCriteria
 
 
@@ -16,9 +16,23 @@ class PropertyProviderError(RuntimeError):
     pass
 
 
+class ProviderQuotaError(PropertyProviderError):
+    pass
+
+
+@dataclass(frozen=True)
+class ListingPage:
+    listings: list[PropertyListing]
+    received: int
+    more: bool
+
+
 class PropertyProvider(ABC):
     name: str
     mode: str
+
+    async def sale_page(self, criteria: SearchCriteria, *, offset: int, limit: int) -> ListingPage:
+        raise PropertyProviderError("Provider does not support bounded previews")
 
     @abstractmethod
     async def sale_listings(self, criteria: SearchCriteria) -> list[PropertyListing]:
@@ -104,6 +118,11 @@ class DemoPropertyProvider(PropertyProvider):
     name = "demo"
     mode = "demo"
 
+    async def sale_page(self, criteria: SearchCriteria, *, offset: int, limit: int) -> ListingPage:
+        listings = await self.sale_listings(criteria)
+        items = listings[offset:offset + limit]
+        return ListingPage(items, len(items), offset + limit < len(listings))
+
     async def sale_listings(self, criteria: SearchCriteria) -> list[PropertyListing]:
         city, state, zip_code = _location_parts(criteria.location)
         anchor = criteria.max_price or 600_000
@@ -136,6 +155,7 @@ class DemoPropertyProvider(PropertyProvider):
                     property_type=item.property_type,
                     year_built=item.year_built,
                     hoa_monthly=item.hoa,
+                    hoa_source='demo',
                     days_on_market=item.days_on_market,
                     estimated_rent=round(price * item.rent_ratio / 50) * 50,
                     rent_estimate_source="illustrative demo assumption",
@@ -144,13 +164,27 @@ class DemoPropertyProvider(PropertyProvider):
         return listings
 
 
+def reported_fee(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        amount = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
+
+
 class RentCastPropertyProvider(PropertyProvider):
     name = "rentcast"
     mode = "live"
     base_url = "https://api.rentcast.io/v1"
 
     def __init__(self, api_key: str):
+        # Importing the demo provider must not load backend settings or .env.
+        from app.core.config import settings
+
         self.api_key = api_key
+        self.result_limit = settings.scanner_result_limit
 
     def _query_params(self, criteria: SearchCriteria, *, rental: bool = False) -> dict[str, Any]:
         city, state, zip_code = _location_parts(criteria.location)
@@ -158,7 +192,7 @@ class RentCastPropertyProvider(PropertyProvider):
         result_multiplier = 4 if preset else 3 if rental else 1
         params: dict[str, Any] = {
             "status": "Active",
-            "limit": min(settings.scanner_result_limit * result_multiplier, 100),
+            "limit": min(self.result_limit * result_multiplier, 100),
             "bedrooms": f"{criteria.min_bedrooms:g}:*",
             "bathrooms": f"{criteria.min_bathrooms:g}:*",
         }
@@ -198,13 +232,15 @@ class RentCastPropertyProvider(PropertyProvider):
                     params=params,
                     headers={"Accept": "application/json", "X-Api-Key": self.api_key},
                 )
+            if response.status_code == 429:
+                raise ProviderQuotaError("Listing request quota reached")
             response.raise_for_status()
             payload = response.json()
             if not isinstance(payload, list):
                 raise PropertyProviderError("RentCast returned an unexpected response")
             return payload
         except (httpx.HTTPError, ValueError) as exc:
-            raise PropertyProviderError(f"RentCast request failed: {exc}") from exc
+            raise PropertyProviderError("Listing data unavailable") from exc
 
     @staticmethod
     def _rent_medians(rows: list[dict[str, Any]]) -> tuple[dict[tuple[str, int], float], float | None]:
@@ -250,6 +286,19 @@ class RentCastPropertyProvider(PropertyProvider):
                 ),
                 preset,
             )
+        return self._parse_listings(sale_rows, rent_rows)[: self.result_limit]
+
+    async def sale_page(self, criteria: SearchCriteria, *, offset: int, limit: int) -> ListingPage:
+        if criteria.purpose != "primary" or not 1 <= limit <= 24 or not 0 <= offset <= 168:
+            raise ValueError("Invalid primary sale page")
+        params = {**self._query_params(criteria), "offset": offset, "limit": limit}
+        rows = await self._get("/listings/sale", params)
+        if len(rows) > limit:
+            raise PropertyProviderError("Provider exceeded the requested page size")
+        valid = [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)]
+        return ListingPage(self._parse_listings(valid, []), len(rows), len(rows) == limit)
+
+    def _parse_listings(self, sale_rows: list[dict], rent_rows: list[dict]) -> list[PropertyListing]:
         medians, fallback_rent = self._rent_medians(rent_rows)
         listings: list[PropertyListing] = []
         for row in sale_rows:
@@ -258,6 +307,7 @@ class RentCastPropertyProvider(PropertyProvider):
                 bedrooms = float(row.get("bedrooms") or 0)
                 rent = medians.get((property_type, round(bedrooms)), fallback_rent)
                 hoa = row.get("hoa") if isinstance(row.get("hoa"), dict) else {}
+                fee = reported_fee(hoa.get("fee"))
                 listings.append(
                     PropertyListing(
                         id=str(row["id"]),
@@ -272,7 +322,8 @@ class RentCastPropertyProvider(PropertyProvider):
                         square_feet=float(row["squareFootage"]) if row.get("squareFootage") else None,
                         property_type=property_type,
                         year_built=int(row["yearBuilt"]) if row.get("yearBuilt") else None,
-                        hoa_monthly=float(hoa.get("fee") or 0),
+                        hoa_monthly=fee,
+                        hoa_source="reported" if fee is not None else "unknown",
                         days_on_market=int(row["daysOnMarket"]) if row.get("daysOnMarket") is not None else None,
                         listed_date=row.get("listedDate"),
                         latitude=float(row["latitude"]) if row.get("latitude") is not None else None,
@@ -281,12 +332,14 @@ class RentCastPropertyProvider(PropertyProvider):
                         rent_estimate_source="local rental listing median" if rent else None,
                     )
                 )
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
-        return listings[: settings.scanner_result_limit]
+        return listings
 
 
 def get_property_provider() -> PropertyProvider:
+    from app.core.config import settings
+
     if settings.property_provider.lower() == "rentcast" and settings.rentcast_api_key:
         return RentCastPropertyProvider(settings.rentcast_api_key)
     return DemoPropertyProvider()

@@ -309,7 +309,8 @@ export type PropertyListing = {
   square_feet: number | null;
   property_type: string;
   year_built: number | null;
-  hoa_monthly: number;
+  hoa_monthly: number | null;
+  hoa_source: "unknown" | "demo" | "reported" | "verified";
   days_on_market: number | null;
   listed_date: string | null;
   latitude: number | null;
@@ -325,7 +326,7 @@ export type PropertyMatch = {
     monthly_principal_interest: number;
     monthly_taxes: number;
     monthly_insurance: number;
-    total_monthly_housing_cost: number;
+    total_monthly_housing_cost: number | null;
     cash_required: number;
     projected_monthly_rent: number | null;
     noi_monthly: number | null;
@@ -339,6 +340,8 @@ export type PropertyMatch = {
   reasons: string[];
   warnings: string[];
   is_new: boolean;
+  last_seen_at: string | null;
+  historical: boolean;
 };
 
 export type ScanResponse = {
@@ -391,8 +394,13 @@ export const api = {
     apiFetch<{ user: User }>("/api/auth/register", { method: "POST", body: JSON.stringify(body) }),
   logout: () => apiFetch<void>("/api/auth/logout", { method: "POST" }),
   profile: () => apiFetch<FinancialProfile>("/api/profile", { method: "GET" }),
-  saveProfile: (body: FinancialProfile) =>
-    apiFetch<FinancialProfile>("/api/profile", { method: "PUT", body: JSON.stringify(body) }),
+  profileProvenance: () => apiFetch<{
+    saved: boolean;
+    unconfirmed: string[];
+    fields: Record<string, { source: "example" | "missing" | "synced" | "manual" | "override"; at: string | null; upstream_as_of: string | null }>;
+  }>("/api/profile/provenance", { method: "GET" }),
+  saveProfile: (body: FinancialProfile, confirm = false) =>
+    apiFetch<FinancialProfile>(confirm ? "/api/profile?confirm_inputs=true" : "/api/profile", { method: "PUT", body: JSON.stringify(body) }),
   smartVaultStatus: () => apiFetch<SmartVaultStatus>("/api/profile/smart-vault-status", { method: "GET" }),
   syncSmartVault: (body: SmartVaultSyncRequest = {}) =>
     apiFetch<SmartVaultSyncResponse>("/api/profile/sync-smart-vault", { method: "POST", body: JSON.stringify(body) }),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -537,6 +538,23 @@ def _apply_rebuild_migration(db: sqlite3.Connection, version: int, sql: str) -> 
         db.execute("PRAGMA foreign_keys = ON")
 
 
+def _enable_wal(db: sqlite3.Connection) -> None:
+    # Concurrent initializers can both hold read locks. SQLite may immediately
+    # return SQLITE_BUSY on lock upgrade without invoking the busy handler.
+    # Retry only this post-commit pragma. Never replay a migration.
+    deadline = time.monotonic() + 2
+    delay = 0.01
+    while True:
+        try:
+            db.execute("PRAGMA journal_mode = WAL").fetchone()
+            return
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
+
+
 def init_database() -> None:
     with connection() as db:
         db.execute(
@@ -565,7 +583,7 @@ def init_database() -> None:
                 COMMIT;
                 """
             )
-        db.execute("PRAGMA journal_mode = WAL")
+        _enable_wal(db)
 
 
 def database_readiness() -> dict[str, int | str]:

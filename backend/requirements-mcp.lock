@@ -1,0 +1,12 @@
+# Optional local adapter and verification environment. Install from backend/.
+-r requirements.lock
+attrs==26.1.0
+httpx-sse==0.4.3
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+mcp==1.30.0
+PyJWT==2.15.1
+python-multipart==0.0.34
+referencing==0.37.0
+rpds-py==2026.9.1
+sse-starlette==3.8.0

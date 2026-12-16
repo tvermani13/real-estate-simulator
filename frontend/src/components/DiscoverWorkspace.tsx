@@ -251,7 +251,7 @@ export function DiscoverWorkspace({ user }: Readonly<{ user: User }>) {
               </div>
 
               {visibleMatches.length ? (
-                <div className="mt-4 grid gap-4 xl:grid-cols-2">{visibleMatches.map((match) => <MatchCard key={match.listing.id} match={match} purpose={selected.criteria.purpose} providerMode={provider?.mode ?? "demo"} />)}</div>
+                <div className="mt-4 grid gap-4 xl:grid-cols-2">{visibleMatches.map((match) => <MatchCard key={match.listing.id} match={match} purpose={selected.criteria.purpose} />)}</div>
               ) : (
                 <Panel className="mt-4 px-6 py-14 text-center">
                   <div className="text-sm font-semibold text-slate-800">{matches.length ? "No results in this view" : "Ready for your first scan"}</div>
@@ -269,7 +269,7 @@ export function DiscoverWorkspace({ user }: Readonly<{ user: User }>) {
   );
 }
 
-function MatchCard({ match, purpose, providerMode }: Readonly<{ match: PropertyMatch; purpose: "primary" | "investment"; providerMode: "demo" | "live" }>) {
+function MatchCard({ match, purpose }: Readonly<{ match: PropertyMatch; purpose: "primary" | "investment" }>) {
   const tone = match.verdict === "strong" ? "green" : match.verdict === "possible" ? "amber" : "neutral";
   return (
     <Panel className="overflow-hidden">
@@ -277,12 +277,21 @@ function MatchCard({ match, purpose, providerMode }: Readonly<{ match: PropertyM
       <div className="p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0"><div className="truncate text-sm font-semibold text-slate-950">{match.listing.address}</div><div className="mt-1 text-[11px] text-slate-500">{match.listing.property_type} · {match.listing.bedrooms} bd · {match.listing.bathrooms} ba{match.listing.square_feet ? ` · ${match.listing.square_feet.toLocaleString()} sf` : ""}</div></div>
-          <div className="shrink-0 text-right"><div className="text-lg font-semibold tracking-tight text-slate-950">{formatCurrency(match.listing.price)}</div><Pill tone={tone}>{match.score}/100</Pill></div>
+          <div className="shrink-0 text-right"><div className="text-lg font-semibold tracking-tight text-slate-950">{formatCurrency(match.listing.price)}</div><Pill tone={tone}>{match.listing.hoa_monthly === null ? "Needs review" : `${match.score}/100`}</Pill></div>
         </div>
+        {match.historical ? (
+          <p className="mt-3 text-xs text-amber-800">
+            Last seen {match.last_seen_at ? new Date(match.last_seen_at).toLocaleDateString() : "on an earlier scan"} · Availability unconfirmed
+          </p>
+        ) : null}
+        <p className="mt-2 text-xs text-slate-600">
+          Monthly dues · {match.listing.hoa_monthly === null ? "Unknown" :
+            `${formatCurrency(match.listing.hoa_monthly)} (${match.listing.hoa_source === "unknown" ? "unverified" : match.listing.hoa_source})`}
+        </p>
         <div className="mt-5 grid grid-cols-3 gap-2">
           <SmallMetric label="Cash needed" value={formatCurrency(match.metrics.cash_required)} />
           {purpose === "primary" ? (
-            <><SmallMetric label="All-in / mo" value={formatCurrency(match.metrics.total_monthly_housing_cost)} /><SmallMetric label="Days listed" value={String(match.listing.days_on_market ?? "—")} /></>
+            <><SmallMetric label="All-in / mo" value={match.metrics.total_monthly_housing_cost === null ? "Incomplete" : formatCurrency(match.metrics.total_monthly_housing_cost)} /><SmallMetric label="Days listed" value={String(match.listing.days_on_market ?? "—")} /></>
           ) : (
             <><SmallMetric label="Cash flow / mo" value={match.metrics.monthly_cashflow === null ? "—" : formatCurrency(match.metrics.monthly_cashflow)} /><SmallMetric label="DSCR" value={match.metrics.dscr?.toFixed(2) ?? "—"} /></>
           )}
@@ -292,7 +301,7 @@ function MatchCard({ match, purpose, providerMode }: Readonly<{ match: PropertyM
           {match.reasons.slice(0, 2).map((reason) => <div key={reason} className="mt-1 flex gap-2 text-[11px] leading-4 text-emerald-700"><span>✓</span><span>{reason}</span></div>)}
           {match.warnings.slice(0, 2).map((warning) => <div key={warning} className="mt-1 flex gap-2 text-[11px] leading-4 text-amber-700"><span>!</span><span>{warning}</span></div>)}
         </div>
-        {providerMode === "demo" ? <div className="mt-4 text-[9px] font-bold uppercase tracking-[0.15em] text-slate-300">Illustrative listing · not a real property</div> : null}
+        {match.listing.provider === "demo" ? <div className="mt-4 text-[9px] font-bold uppercase tracking-[0.15em] text-slate-300">Illustrative listing · not a real property</div> : null}
       </div>
     </Panel>
   );

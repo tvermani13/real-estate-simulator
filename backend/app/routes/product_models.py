@@ -192,7 +192,8 @@ class PropertyListing(BaseModel):
     square_feet: float | None = None
     property_type: str
     year_built: int | None = None
-    hoa_monthly: float = 0
+    hoa_monthly: float | None = Field(None, ge=0, allow_inf_nan=False)
+    hoa_source: Literal["unknown", "demo", "reported", "verified"] = "unknown"
     days_on_market: int | None = None
     listed_date: str | None = None
     latitude: float | None = None
@@ -206,7 +207,7 @@ class PropertyMetrics(BaseModel):
     monthly_principal_interest: float
     monthly_taxes: float
     monthly_insurance: float
-    total_monthly_housing_cost: float
+    total_monthly_housing_cost: float | None
     cash_required: float
     projected_monthly_rent: float | None = None
     noi_monthly: float | None = None
@@ -224,6 +225,8 @@ class PropertyMatch(BaseModel):
     reasons: list[str]
     warnings: list[str]
     is_new: bool = False
+    last_seen_at: str | None = None
+    historical: bool = False
 
 
 class ScanResponse(BaseModel):

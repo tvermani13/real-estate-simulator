@@ -213,6 +213,27 @@ class PlatformMigrationTests(unittest.TestCase):
         with connection() as db:
             self.assertEqual(db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0], 5)
 
+    def test_only_a_transient_busy_wal_switch_is_retried(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from app.core.database import _enable_wal
+
+        busy = sqlite3.OperationalError("busy")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        db = MagicMock()
+        with patch("app.core.database.time.sleep") as pause:
+            db.execute.side_effect = [busy, MagicMock()]
+            _enable_wal(db)
+            self.assertEqual(db.execute.call_count, 2)
+            self.assertEqual(pause.call_count, 1)
+            db.execute.side_effect = sqlite3.OperationalError("storage failure")
+            with self.assertRaisesRegex(sqlite3.OperationalError, "storage failure"):
+                _enable_wal(db)
+            db.execute.side_effect = busy
+            with patch("app.core.database.time.monotonic", side_effect=[0, 3]):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "busy"):
+                    _enable_wal(db)
+            self.assertEqual(pause.call_count, 1)
+
     def test_two_initializers_starting_together_apply_the_migration_once(self) -> None:
         import threading
         with connection() as db:

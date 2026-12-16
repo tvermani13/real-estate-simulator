@@ -15,10 +15,26 @@ type NumericKey = {
   [K in keyof FinancialProfile]-?: FinancialProfile[K] extends number ? K : never;
 }[keyof FinancialProfile];
 
+const sourceNames = {
+  example: "Example",
+  missing: "Unconfirmed",
+  manual: "Manual",
+  synced: "Smart Vault",
+  override: "Manual override",
+};
+
+function recordedDate(value?: string | null) {
+  return value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })
+    : "Unknown";
+}
+
 export function ProfileWorkspace() {
   const [profile, setProfile] = useState<FinancialProfile | null>(null);
   const [plan, setPlan] = useState<AffordabilityResponse | null>(null);
   const [svStatus, setSvStatus] = useState<SmartVaultStatus | null>(null);
+  const [provenance, setProvenance] = useState<Awaited<ReturnType<typeof api.profileProvenance>> | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -33,8 +49,10 @@ export function ProfileWorkspace() {
       api.profile(),
       api.affordability(),
       api.smartVaultStatus().catch(() => null),
+      api.profileProvenance().catch(() => null),
     ])
-      .then(([nextProfile, nextPlan, nextSvStatus]) => {
+      .then(([nextProfile, nextPlan, nextSvStatus, source]) => {
+        setProvenance(source);
         setProfile(nextProfile);
         setPlan(nextPlan);
         setSvStatus(nextSvStatus);
@@ -54,7 +72,9 @@ export function ProfileWorkspace() {
     setError(null);
     setMessage(null);
     try {
-      await api.saveProfile(profile);
+      setProfile(await api.saveProfile(profile, confirmed));
+      setConfirmed(false);
+      setProvenance(await api.profileProvenance().catch(() => null));
       setPlan(await api.affordability());
       setMessage("Financial profile saved. Your ranges and property scores are updated.");
     } catch (caught) {
@@ -75,6 +95,8 @@ export function ProfileWorkspace() {
         ...(oneTimeToken.trim() ? { access_token: oneTimeToken.trim() } : {}),
       });
       setProfile(res.profile);
+      setConfirmed(false);
+      setProvenance(await api.profileProvenance().catch(() => null));
       setOneTimeToken("");
       const [nextPlan, nextStatus] = await Promise.all([
         api.affordability(),
@@ -104,13 +126,25 @@ export function ProfileWorkspace() {
         eyebrow="Financial foundation"
         title="Tell us what the property has to fit around."
         description="Use current, household-level numbers. We hold back an emergency reserve first, then test payment capacity and upfront cash separately."
-        action={<button className="primary-button" onClick={() => void save()} disabled={saving}>{saving ? "Saving…" : "Save and recalculate"}</button>}
+        action={<button className="primary-button" onClick={() => void save()} disabled={saving || syncing}>{saving ? "Saving…" : "Save and recalculate"}</button>}
       />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="space-y-6">
           {error ? <ErrorNotice>{error}</ErrorNotice> : null}
           {message ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
+
+          {provenance?.unconfirmed.length ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+              <strong>Review the figures behind your buying range</strong>
+              <p className="mt-1">Some saved numbers may still be examples. Check these inputs before relying on the estimate.</p>
+              <p className="mt-2 text-xs leading-5">{provenance.unconfirmed.map((name) => name.replaceAll("_", " ")).join(" · ")}</p>
+              <label className="mt-3 flex items-start gap-2">
+                <input className="mt-1" type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                I reviewed my profile and confirm the values when I save. This does not share them with ChatGPT.
+              </label>
+            </div>
+          ) : null}
 
           <Panel className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
@@ -133,7 +167,7 @@ export function ProfileWorkspace() {
                 type="button"
                 className="secondary-button"
                 onClick={() => void syncFromSmartVault()}
-                disabled={syncing || !svStatus?.configured || (!svStatus.has_server_token && !oneTimeToken.trim())}
+                disabled={syncing || saving || !svStatus?.configured || (!svStatus.has_server_token && !oneTimeToken.trim())}
               >
                 {syncing ? "Syncing…" : "Sync from Smart Vault"}
               </button>
@@ -180,7 +214,7 @@ export function ProfileWorkspace() {
                   <span className="font-semibold text-slate-800">
                     Snapshot <code className="font-mono">{profile.smart_vault_snapshot.snapshot_id}</code>
                   </span>
-                  <span>· as of {new Date(profile.smart_vault_snapshot.as_of).toLocaleDateString("en-US")}</span>
+                  <span>· source date {recordedDate(profile.smart_vault_snapshot.as_of)}</span>
                   {profile.smart_vault_snapshot.overridden_fields.length > 0 ? (
                     <Pill tone="neutral">
                       {profile.smart_vault_snapshot.overridden_fields.length} manual override
@@ -195,6 +229,39 @@ export function ProfileWorkspace() {
               ) : null}
             </div>
           </Panel>
+
+          {provenance ? (
+            <details className="rounded-xl border border-slate-200 bg-white text-sm text-slate-700">
+              <summary className="cursor-pointer px-5 py-4 font-semibold text-slate-900">Sources of saved profile inputs</summary>
+              <div className="px-5 pb-4">
+                <p className="mb-3 text-xs leading-5 text-slate-500">
+                  Recorded shows when Hearthline saved a value. Source date shows when Smart Vault measured it.
+                  Changes here appear after you save.
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-500">
+                      <tr>{["Input", "Source", "Recorded", "Source date"].map((title) => (
+                        <th key={title} scope="col" className="py-2 pr-3 font-medium">{title}</th>
+                      ))}</tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {Object.entries(provenance.fields).sort(([a], [b]) => a.localeCompare(b)).map(([field, origin]) => (
+                        <tr key={field}>
+                          <th scope="row" className="py-2 pr-3 font-medium first-letter:uppercase">{field.replaceAll("_", " ")}</th>
+                          <td className="py-2 pr-3">{sourceNames[origin.source]}</td>
+                          <td className="whitespace-nowrap py-2 pr-3">{origin.at ? recordedDate(origin.at) : "—"}</td>
+                          <td className="whitespace-nowrap py-2">{origin.source === "synced" ? recordedDate(origin.upstream_as_of) : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </details>
+          ) : (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Source details are unavailable. Review your inputs before relying on the estimate.</p>
+          )}
 
           <FormSection index="01" title="Income and monthly obligations" description="Use gross income for lender-style debt ratios and take-home income for your practical comfort limit.">
             <MoneyInput label="Annual gross household income" value={profile.annual_gross_income} onChange={(value) => updateNumber("annual_gross_income", value)} />

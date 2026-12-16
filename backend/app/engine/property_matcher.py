@@ -32,8 +32,20 @@ def analyze_property(
     )
     taxes = listing.price * profile.property_tax_rate / 12
     insurance = listing.price * profile.home_insurance_rate / 12
-    total_housing = principal_interest + taxes + insurance + listing.hoa_monthly
     cash_required = listing.price * (down_pct + profile.closing_cost_rate)
+    if listing.hoa_monthly is None:
+        return PropertyMatch(
+            listing=listing,
+            metrics=PropertyMetrics(
+                monthly_principal_interest=round(principal_interest, 2),
+                monthly_taxes=round(taxes, 2), monthly_insurance=round(insurance, 2),
+                total_monthly_housing_cost=None, cash_required=round(cash_required, 2),
+                projected_monthly_rent=listing.estimated_rent,
+            ),
+            score=0, verdict="outside_range", reasons=[],
+            warnings=["Monthly dues are unknown. Verify them before comparing total costs or returns."],
+        )
+    total_housing = principal_interest + taxes + insurance + listing.hoa_monthly
     reasons: list[str] = []
     warnings: list[str] = []
 

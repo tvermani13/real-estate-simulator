@@ -23,7 +23,7 @@ Requires Python 3.11 or newer and Node.js 22 or newer. From the repo root,
 install both halves from their lockfiles:
 
 ```bash
-make bootstrap   # .venv from backend/requirements.lock, then npm ci in frontend/
+make bootstrap   # backend and MCP development locks, then npm ci in frontend/
 ```
 
 ### Backend (FastAPI)
@@ -66,6 +66,12 @@ make verify   # backend tests, lint, typecheck, build, Compose config, pip check
 ```
 
 Create an account, enter household finances under **Finances**, and then create a scan under **Properties**.
+
+### Local MCP prototype
+
+Run `make test-mcp smoke-mcp` for synthetic status, affordability and condo previews.
+The [MCP guide](docs/MCP.md) covers the isolated listener and the remaining access checks.
+The ordinary web app and Compose stack do not start it.
 
 ## Property data
 
