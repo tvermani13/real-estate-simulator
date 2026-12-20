@@ -159,6 +159,12 @@ MCP content formats and the complete fixture contents before and after requests.
 
 ## Next hosted check
 
+Resume at the [callback and token exchange](MCP-RUNBOOK.md#where-the-hosted-flow-stopped).
+Verify the registered callback, issuer, token endpoint and tunnel forwarding
+configuration against the fresh plugin. Distinguish a request that never reaches
+the issuer from one rejected by its token handler. The previous rehearsal
+established browser reachability only for the hosted authorization flow.
+
 Use an isolated staging identity origin with HTTPS and disposable accounts. Confirm the
 browser can reach the sign-in page and that the client can discover the issuer, exchange
 a code and refresh access tokens. The [tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)

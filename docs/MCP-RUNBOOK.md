@@ -227,3 +227,64 @@ The temporary tunnel was deleted and the organization reported no tunnels. ChatG
 confirmed disconnection and the private demo was deleted from Personal plugins.
 The test conversation remains available to its owner. A future hosted rehearsal needs
 a fresh tunnel, credential and private plugin.
+
+## Hosted OAuth rehearsal on December 16 and 20, 2026 ET
+
+**Result: incomplete.** The browser returned to ChatGPT after approval. The issuer
+recorded no token exchange from ChatGPT and no active grant. The December 15
+unauthenticated demo remains the only successful hosted tool run documented here.
+
+### Setup and changes confined to the test
+
+The test used the synthetic pilot from PR #9 (merge `b03d28f`),
+a private ChatGPT plugin, a dedicated OpenAI tunnel and a separate key restricted
+to Tunnels Read and Use. The DGX ran a disposable copy with loopback listeners
+for the issuer (19443) and protected MCP resource (18765). A time-limited Tailscale
+Funnel exposed only the synthetic HTTPS issuer on port 10000 in two separately
+approved windows of at most 30 minutes. The MCP resource stayed private.
+No production deployment, household data, account password or provider access
+was involved.
+
+- **December 16.** Configured the plugin manually after discovery trouble.
+  Registered the plugin callback, public client ID, tunnel resource and S256
+  challenge. Enabled the tunnel client's OAuth forwarding for the issuer and
+  loopback HTTP for the local MCP target. The hosted request included
+  `ui_locales`. The disposable copy accepted and ignored that field. It also
+  logged route categories and token parameter presence and match flags without
+  recording credential values. These edits were discarded with the test copy.
+- **December 20.** Confirmed the old public route had expired. Starting the client
+  before the local resource caused discovery to fail with connection refused.
+  After starting the issuer and resource, restarting the client returned HTTP 200
+  from readiness. The client fetched protected-resource metadata at
+  `/.well-known/oauth-protected-resource/mcp` and issuer metadata successfully.
+  The tunnel-specific metadata path returned 404. Unauthenticated MCP initialization
+  returned 401 as expected. These checks establish client readiness only.
+
+### Where the hosted flow stopped
+
+The one-time synthetic login and consent page worked. After **Allow examples**,
+the browser reached ChatGPT's OAuth callback and returned to **Continue connecting
+app**. Retries produced the same result. Settings showed a disabled **Connect**
+button. A new chat requesting one synthetic market example returned no tool result.
+The issuer's Connections page reported no active demo connection.
+
+The only recorded request to `/token` on December 20 was an intentional empty
+POST from the Mac. It returned HTTP 400 and appeared in the issuer diagnostics.
+This confirms the Mac could reach the endpoint. It leaves ChatGPT's ability to
+reach it and the reason the exchange stopped unresolved.
+
+### Teardown and retry
+
+Verified the public route and test listeners were gone, stopped the tunnel client,
+removed the DGX staging directory and local credential file, and preserved the test
+chat. ChatGPT removed the temporary plugin. Platform confirmed tunnel deletion
+and marked the key revoked. The ordinary web readiness check returned HTTP 200.
+
+A retry requires fresh resources, a newly approved issuer window and a new
+registration using the exact callback and resource. Start the issuer and resource
+before the client. Account for the temporary locale handling above when testing
+the committed code. Compare the hosted callback outcome with tunnel forwarding
+events and issuer request counts, without capturing codes, tokens or query strings.
+Keep issuer, audience, redirect and PKCE validation intact. Require an active
+grant and a successful authenticated synthetic tool call before claiming success.
+Then complete the [remaining hosted checks](MCP-SECURITY.md#next-hosted-check).
