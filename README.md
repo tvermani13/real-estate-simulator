@@ -72,6 +72,7 @@ Create an account, enter household finances under **Finances**, and then create 
 Run `make test-mcp smoke-mcp` for synthetic status, affordability and condo previews.
 The [MCP guide](docs/MCP.md) covers the isolated listener and the remaining access checks.
 The ordinary web app and Compose stack do not start it.
+See [connecting other AI tools](docs/MCP-CLIENTS.md) for Gemini CLI, Grok CLI and hosted prerequisites.
 
 ## Property data
 
