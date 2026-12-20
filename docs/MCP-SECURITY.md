@@ -159,11 +159,11 @@ MCP content formats and the complete fixture contents before and after requests.
 
 ## Next hosted check
 
-Resume at the [callback and token exchange](MCP-RUNBOOK.md#where-the-hosted-flow-stopped).
-Verify the registered callback, issuer, token endpoint and tunnel forwarding
-configuration against the fresh plugin. Distinguish a request that never reaches
-the issuer from one rejected by its token handler. The previous rehearsal
-established browser reachability only for the hosted authorization flow.
+The [December 20 retry](MCP-RUNBOOK.md#hosted-oauth-retry-on-december-20-2026-et)
+verified hosted exchange and revocation with synthetic data. Check paired
+requests across token refresh and confirm that a revoked or rotated credential
+cannot be reused. Keep the automatically discovered token route for the
+current tunnel and distinguish missing requests from issuer rejections.
 
 Use an isolated staging identity origin with HTTPS and disposable accounts. Confirm the
 browser can reach the sign-in page and that the client can discover the issuer, exchange

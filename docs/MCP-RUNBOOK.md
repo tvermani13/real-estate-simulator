@@ -232,7 +232,8 @@ a fresh tunnel, credential and private plugin.
 
 **Result: incomplete.** The browser returned to ChatGPT after approval. The issuer
 recorded no token exchange from ChatGPT and no active grant. The December 15
-unauthenticated demo remains the only successful hosted tool run documented here.
+unauthenticated demo was the only successful hosted tool run at this point.
+See the [subsequent successful exchange](#hosted-oauth-retry-on-december-20-2026-et).
 
 ### Setup and changes confined to the test
 
@@ -297,3 +298,48 @@ events and issuer request counts, without capturing codes, tokens or query strin
 Keep issuer, audience, redirect and PKCE validation intact. Require an active
 grant and a successful authenticated synthetic tool call before claiming success.
 Then complete the [remaining hosted checks](MCP-SECURITY.md#next-hosted-check).
+
+## Hosted OAuth retry on December 20, 2026 ET
+
+**The callback and authenticated synthetic reads passed on `69710b5`.** The
+Mac passed 41 MCP tests and the three local tunnel exercises. The staged DGX
+copy passed the signed-out HTTPS exercise through tunnel-client v0.0.23 on
+ARM64. This run was separate from the earlier December 20 attempt.
+
+1. Use a private workspace-linked tunnel and a dedicated key with only Tunnels
+   Read and Use. Keep the reusable configuration separate from the short-lived
+   issuer. Run the synthetic pilot before starting the tunnel client. Verify
+   readiness and both discovery documents.
+2. In ChatGPT's custom MCP form select the tunnel and OAuth. Use the exact
+   callback displayed for the user-defined client. If the form was opened
+   before the client was ready, select **Retry discovery**. Preserve the
+   discovered token URL and authorization server base. This run used a public
+   browser authorization endpoint and ChatGPT-generated tunnel routes for
+   server-side requests. Do not paste those generated routes into another
+   registration. Recheck the client ID after discovery, which cleared it here.
+3. Use token authentication method `none`, S256 and the canonical tunnel
+   resource. This run selected all five synthetic scopes, with market read as
+   a base scope. Sign in with the one-time code and approve examples only.
+
+Sign-in and consent returned 303, the issuer returned 200 on token POSTs and
+Connections showed an active grant. The DGX logged a successful status call.
+ChatGPT returned demo mode, synthetic source, personalization false and no
+profile date. The market ranking was demo-2 then demo-1, with demo-5 missing
+dues. The acquisition benchmark was demo-4 and the downside savings were
+negative. The issuer logged both tool successes. The tunnel client still saw
+a 404 on the tunnel-specific metadata probe at api.openai.com, while the
+local resource-specific document and issuer metadata succeeded. The previous
+failure was not isolated to one cause.
+
+**Paired requests needed investigation.** Two paired requests prompted for
+reconnection despite an active grant. In each case two token POSTs succeeded
+close together and only one calculation completed before the prompt. The
+market comparison succeeded after reconnect and again as a single request.
+Token rotation invalidates the prior access token immediately. These observations
+suggest overlapping refreshes but do not prove their order relative to each
+tool request. After issuer-side disconnect, Connections showed no grant,
+the next token POST returned 400 and ChatGPT required reconnection.
+
+No household access or production deployment was tested. The owner requested
+retention of the plugin, private tunnel registration and restricted 30-day
+credential for retries. A saved registration is not a live issuer or grant.

@@ -12,7 +12,7 @@ personal data. Starting the normal web app or Compose stack leaves MCP off.
 | Disable MCP safely | DGX readiness stayed healthy after the temporary service stopped. The [local rollback](MCP-RUNBOOK.md#web-continuity-test) also kept the same authenticated session and web containers. Production overlay and Tailscale rollback remain untested. |
 | Buying range and profile origins | Disposable accounts matched the web engine for identical inputs. [Scope tests](../backend/tests_mcp/test_disclosure.py) cover missing, unconfirmed, manually entered, imported and overridden fields. No real profile was used. |
 | Stateless preview | [API tests](../backend/tests/test_api.py) compare saved records, scan timestamps and alert behavior. The in-memory MCP test also compares the full fixture before and after calls. |
-| Authorization | [Scoped requests](../backend/tests_mcp/test_disclosure.py), [browser consent](../backend/tests_mcp/test_browser_consent.py), [token checks](../backend/tests_mcp/test_authorization.py) and [restart tests](../backend/tests_mcp/test_grant_restart.py) cover two platform owners, two workspaces, a legacy account, rotated and revoked access, wrong resources and guessed IDs. The [hosted OAuth rehearsal](MCP-RUNBOOK.md#hosted-oauth-rehearsal-on-december-16-and-20-2026-et) stopped before token exchange. |
+| Authorization | [Scoped requests](../backend/tests_mcp/test_disclosure.py), [browser consent](../backend/tests_mcp/test_browser_consent.py), [token checks](../backend/tests_mcp/test_authorization.py) and [restart tests](../backend/tests_mcp/test_grant_restart.py) cover two platform owners, two workspaces, a legacy account, rotated and revoked access, wrong resources and guessed IDs. The [hosted OAuth retry](MCP-RUNBOOK.md#hosted-oauth-retry-on-december-20-2026-et) verified exchange, synthetic reads and disconnect. Paired calls triggered reconnection. |
 | Disclosure and limits | [Contract tests](../backend/tests_mcp/test_contracts.py) and scoped reads check response and log markers. [Market tests](../backend/tests/test_market_comparison.py) distinguish quota, timeout, unavailable, partial and empty results. Real provider access was excluded. |
 | Stamford and Norwalk comparison | The local protected catalog tested the two-bedroom screen, price and dues limits and a separate missing-fee list. ChatGPT has not run this scenario. |
 | Three acquisitions versus the cheapest qualifying condo | Local synthetic tools exercise walking times, cash differences, stress and missing evidence. The [transit tests](../backend/tests/test_transit.py) require entrance and walking evidence. Real inventory and hosted comparisons remain open. |
@@ -134,11 +134,14 @@ has no access to Hearthline accounts. The local protected tests
 use the official client with an in-memory queue. The local Compose rollback retained one authenticated
 web session throughout.
 
-On December 16 and 20, the DGX synthetic issuer served sign-in and consent.
+On the first December 16 and 20 attempts, the DGX synthetic issuer served sign-in and consent.
 The browser returned to ChatGPT, but the issuer saw no hosted token request.
 No authenticated tool call succeeded. See the [observations and teardown](MCP-RUNBOOK.md#hosted-oauth-rehearsal-on-december-16-and-20-2026-et).
 
-Hosted OAuth and the production overlay still require separate acceptance. Complete the
+A [later December 20 retry](MCP-RUNBOOK.md#hosted-oauth-retry-on-december-20-2026-et)
+used automatic discovery and completed the hosted token exchange, status,
+both comparisons and issuer-side disconnect. Paired requests encountered
+reauthentication. Full hosted acceptance and the production overlay remain open. Complete the
 [authorization and profile checks](MCP-SECURITY.md) with a reachable issuer and synthetic
 accounts before considering household access. The 120-second hosted deadline includes
 queue time. Keep credentials outside deployment sync.
