@@ -372,3 +372,18 @@ rotation invalidation. Test the final implementation locally with
 a fresh authorization request in a single tab. Complete the browser form
 within two minutes. Do not reload a failed sign-in POST or reuse a login
 file from an earlier process.
+
+**Verification and shutdown.** Revision `ade3937` passed 143 backend tests and
+42 MCP tests on the Mac, plus the local proxy, scoped socket and HTTPS pilot
+exercises. The isolated ARM64 DGX copy passed all 42 MCP tests after staging
+their shared `backend/tests/test_platform_context.py` fixture, and passed
+the HTTPS loopback exercise. The hosted pairs used the temporary process
+setting described above. The final deadline cap was tested locally and on
+DGX loopback, without another hosted login.
+
+At 14:46 UTC on December 20, 2026 the DGX reported no Funnel route on 10000,
+no listeners on 19443, 18765 or 19872, and HTTP 200 on web readiness.
+The restricted credential stays on the Mac outside Git. The private plugin
+and tunnel registration remain for retries. The DGX temporary directory may
+be cleared by the OS. Recreate the synthetic staging files if needed, verify
+the callback and registration, then reconnect with a fresh browser session.
