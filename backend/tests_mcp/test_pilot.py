@@ -47,6 +47,32 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(flag, cookie)
         return {"nonce": re.search(r'name="nonce" value="([^"]+)"', page.text)[1], "code": self.code}
 
+    async def test_discovery_matches_the_advertised_tunnel_path_only(self):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.pilot.resource), trust_env=False,
+        ) as client:
+            challenge = await client.post("http://127.0.0.1:8765/mcp")
+            path = "https://proxy.invalid/.well-known/oauth-protected-resource/v1/mcp/"
+            self.assertEqual(challenge.status_code, 401)
+            self.assertIn(f'resource_metadata="{path}demo"', challenge.headers["www-authenticate"])
+            response = await client.get(path + "demo")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["resource"], REG.resource)
+            self.assertEqual(response.json()["authorization_servers"], [REG.issuer])
+            self.assertEqual((await client.get(path + "other")).status_code, 404)
+
+    async def test_locale_hint_is_ignored_without_relaxing_parameter_checks(self):
+        for extra in ({"ui_locales": ["en", "fr"]}, {"other": "en"}):
+            response = await self.client.get("/authorize", params={**self.params, **extra})
+            self.assertEqual(response.status_code, 400)
+        self.params["ui_locales"] = "en-US en"
+        fields = await self.prompt(self.client)
+        signed_in = await self.client.post("/signin", headers=ORIGIN, data=fields)
+        self.assertEqual(signed_in.status_code, 303)
+        self.assertNotIn("ui_locales", signed_in.headers["location"])
+        page = await self.client.get(signed_in.headers["location"])
+        self.assertIn('value="allow"', page.text)
+
     async def test_invalid_registration_and_issuer_are_rejected_before_sign_in(self):
         for name, value in (("issuer", "http://127.0.0.1:8000"), ("redirect_uri", "http://127.0.0.1/cb")):
             with self.assertRaises(ValueError):

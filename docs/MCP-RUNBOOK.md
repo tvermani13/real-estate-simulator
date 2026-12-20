@@ -282,8 +282,17 @@ and marked the key revoked. The ordinary web readiness check returned HTTP 200.
 
 A retry requires fresh resources, a newly approved issuer window and a new
 registration using the exact callback and resource. Start the issuer and resource
-before the client. Account for the temporary locale handling above when testing
-the committed code. Compare the hosted callback outcome with tunnel forwarding
+before the client. The adapter now ignores a single `ui_locales` display hint
+and serves discovery at the exact registered `/v1/mcp/<tunnel-id>` metadata
+suffix in addition to the existing discovery routes. Neither change proves
+that ChatGPT can complete the callback.
+
+The staging launcher reports fixed POST stage names and HTTP status only.
+After approval, expect `Pilot consent HTTP 303` and then `Pilot token HTTP 200`.
+Denial also returns 303. Check the consent decision and the active connection
+separately. A token 400 indicates a rejected request. With no token event,
+check the issuer listener and hosted forwarding before changing grant validation.
+Keep separate probes outside the observation window. Compare the hosted callback outcome with tunnel forwarding
 events and issuer request counts, without capturing codes, tokens or query strings.
 Keep issuer, audience, redirect and PKCE validation intact. Require an active
 grant and a successful authenticated synthetic tool call before claiming success.
