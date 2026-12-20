@@ -343,3 +343,32 @@ the next token POST returned 400 and ChatGPT required reconnection.
 No household access or production deployment was tested. The owner requested
 retention of the plugin, private tunnel registration and restricted 30-day
 credential for retries. A saved registration is not a live issuer or grant.
+
+### Paired-call retry
+
+On December 20 the disconnected DGX test process was restarted within the
+existing window. A process-only experiment set the access lifetime to 600
+seconds. Some sign-in attempts failed before consent. A fresh one-time
+sign-in and approval in the ChatGPT tab succeeded. The interrupted status
+request needed a fresh submission. Both subsequent pairs completed without
+a reconnect prompt, with four corresponding successful calculations in
+the DGX log:
+
+- Status and acquisition comparison returned synthetic mode and benchmark
+  `demo-4`.
+- Market and acquisition comparisons returned `demo-2` then `demo-1`,
+  `demo-5` with missing dues and benchmark `demo-4`.
+
+The issuer showed no active grant after disconnect. No provider or household
+data was involved. The test did not time individual calls, isolate refresh
+ordering or cross the ten-minute expiry boundary. Repeat paired calls near
+refresh before claiming the race is resolved.
+
+The checked-in version confines the longer limit to the disposable pilot and
+also caps the reported lifetime at the remaining session time. No change to
+the five-minute default for other authorities, replay handling or immediate
+rotation invalidation. Test the final implementation locally with
+`make test-mcp` and `make smoke-tunnel`. For the next hosted check, use
+a fresh authorization request in a single tab. Complete the browser form
+within two minutes. Do not reload a failed sign-in POST or reuse a login
+file from an earlier process.

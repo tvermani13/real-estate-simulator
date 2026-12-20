@@ -47,6 +47,49 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(flag, cookie)
         return {"nonce": re.search(r'name="nonce" value="([^"]+)"', page.text)[1], "code": self.code}
 
+    async def test_pilot_access_lifetime_rotation_and_hard_stop(self):
+        fields = await self.prompt(self.client)
+        login = await self.client.post("/signin", headers=ORIGIN, data=fields)
+        consent = await self.client.get(login.headers["location"])
+        nonce = re.search(r'name="nonce" value="([^"]+)"', consent.text)[1]
+        reply = await self.client.post("/authorize", headers=ORIGIN, data={"nonce": nonce, "decision": "allow"})
+        code = parse_qs(urlsplit(reply.headers["location"]).query)["code"][0]
+        client = await self.browser()  # No browser cookies at the token endpoint.
+        binding = {"client_id": REG.client_id, "resource": REG.resource}
+        issued = await client.post("/token", data={
+            **binding, "grant_type": "authorization_code", "code": code,
+            "redirect_uri": REG.redirect_uri, "code_verifier": self.verifier,
+        })
+        first = issued.json()
+        self.assertEqual(first["expires_in"], 600)
+
+        async def refresh(token):
+            return await client.post("/token", data={
+                **binding, "grant_type": "refresh_token", "refresh_token": token,
+            })
+
+        self.now = 300
+        second = (await refresh(first["refresh_token"])).json()
+        self.assertEqual(second["expires_in"], 600)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.pilot.resource), trust_env=False,
+        ) as resource:
+            async def rejected(token):
+                response = await resource.post("http://127.0.0.1:8765/mcp", headers={
+                    "Authorization": "Bearer " + token,
+                })
+                self.assertEqual(response.status_code, 401)
+
+            await rejected(first["access_token"])
+            self.now = 900
+            await rejected(second["access_token"])
+            self.now = 1700
+            last = (await refresh(second["refresh_token"])).json()
+            self.assertEqual(last["expires_in"], 100)
+            self.now = 1800
+            await rejected(last["access_token"])
+            self.assertEqual((await refresh(last["refresh_token"])).status_code, 400)
+
     async def test_discovery_matches_the_advertised_tunnel_path_only(self):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.pilot.resource), trust_env=False,

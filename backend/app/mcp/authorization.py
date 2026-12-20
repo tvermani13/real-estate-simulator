@@ -144,6 +144,9 @@ class Authority:
         self.grants: dict[Scope, Grant] = {}
         self.usage: dict[Scope, deque[float]] = {}
 
+    def _access_ttl(self, now: float) -> int:
+        return ACCESS_TTL
+
     def _current(self, owner: Scope) -> bool:
         # Unavailable or ambiguous membership must never count as approval.
         try:
@@ -228,11 +231,12 @@ class Authority:
         refresh = secrets.token_urlsafe(32)
         grant.access = digest(access)
         grant.refresh = digest(refresh)
-        ttl = min(ACCESS_TTL, int(grant.expires - self.clock()))
+        now = self.clock()
+        ttl = min(self._access_ttl(now), int(grant.expires - now))
         if ttl <= 0:
             self.revoke_owner(grant.owner)
             raise Denied
-        grant.access_expires = self.clock() + ttl
+        grant.access_expires = now + ttl
         return {
             "access_token": access, "refresh_token": refresh, "token_type": "Bearer",
             "expires_in": ttl, "scope": " ".join(sorted(grant.scopes)),

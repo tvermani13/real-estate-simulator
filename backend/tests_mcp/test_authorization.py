@@ -182,6 +182,7 @@ class OAuthTests(unittest.TestCase):
 
     def test_expiry_rotation_replay_and_revocation(self):
         first = self.issue()
+        self.assertEqual(first["expires_in"], 300)
         self.now += ACCESS_TTL
         self.assertEqual(self.call(first["access_token"]).status_code, 401)
         self.assertEqual(self.refresh(first, scope=BUDGET).status_code, 400)

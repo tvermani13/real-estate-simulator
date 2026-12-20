@@ -12,8 +12,11 @@ smoke test supplies an artificial identity and runs the issuer and MCP resource 
 loopback ports. The local proxy must preserve the 401 challenge and resource metadata URL.
 Only the resource listener runs behind the test proxy. The form uses a one-time owner-bound nonce and checks Origin.
 The adapter verifies S256, client, redirect, resource and expiration. Opaque access and refresh tokens
-are looked up by digest. Codes last 60 seconds, access lasts at most five minutes and consent lasts at
-most eight hours. Refresh rotates both credentials. A replay invalidates that family. Revoking either
+are looked up by digest. Codes last 60 seconds. The default access limit is five
+minutes and consent lasts at most eight hours. Only the disposable synthetic
+HTTPS pilot allows up to ten minutes per access token, capped by the remaining
+pilot session (at most 30 minutes). The one-time login still expires in five
+minutes. See the [paired-call test](MCP-RUNBOOK.md#paired-call-retry). Refresh rotates both credentials. A replay invalidates that family. Revoking either
 credential cancels the owner's grant and pending flows. Starting another session cannot reset the
 30-calls-per-minute owner quota.
 
