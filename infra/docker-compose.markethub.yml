@@ -1,11 +1,15 @@
-# Optional Compose overlay connecting Hearthline's backend container directly to
-# standalone Market Hub 2.0 over Docker's private bridge network (zero host port exposure).
+# Optional Compose overlay connecting Hearthline's backend container directly to:
+# 1. Standalone Market Hub 2.0 over Docker's private bridge network (http://market-hub:4010)
+# 2. Host-gateway alias (`host.docker.internal`) for the private Smart Vault snapshot bridge
+#    (configure SMART_VAULT_URL + SMART_VAULT_API_TOKEN in ../backend/.env with chmod 600).
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.markethub.yml up -d --build backend
 services:
   backend:
     environment:
       MARKET_HUB_URL: http://market-hub:4010
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - default
       - market_hub

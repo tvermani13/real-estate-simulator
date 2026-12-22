@@ -227,3 +227,163 @@ The temporary tunnel was deleted and the organization reported no tunnels. ChatG
 confirmed disconnection and the private demo was deleted from Personal plugins.
 The test conversation remains available to its owner. A future hosted rehearsal needs
 a fresh tunnel, credential and private plugin.
+
+## Hosted OAuth rehearsal on December 16 and 20, 2026 ET
+
+**Result: incomplete.** The browser returned to ChatGPT after approval. The issuer
+recorded no token exchange from ChatGPT and no active grant. The December 15
+unauthenticated demo was the only successful hosted tool run at this point.
+See the [subsequent successful exchange](#hosted-oauth-retry-on-december-20-2026-et).
+
+### Setup and changes confined to the test
+
+The test used the synthetic pilot from PR #9 (merge `b03d28f`),
+a private ChatGPT plugin, a dedicated OpenAI tunnel and a separate key restricted
+to Tunnels Read and Use. The DGX ran a disposable copy with loopback listeners
+for the issuer (19443) and protected MCP resource (18765). A time-limited Tailscale
+Funnel exposed only the synthetic HTTPS issuer on port 10000 in two separately
+approved windows of at most 30 minutes. The MCP resource stayed private.
+No production deployment, household data, account password or provider access
+was involved.
+
+- **December 16.** Configured the plugin manually after discovery trouble.
+  Registered the plugin callback, public client ID, tunnel resource and S256
+  challenge. Enabled the tunnel client's OAuth forwarding for the issuer and
+  loopback HTTP for the local MCP target. The hosted request included
+  `ui_locales`. The disposable copy accepted and ignored that field. It also
+  logged route categories and token parameter presence and match flags without
+  recording credential values. These edits were discarded with the test copy.
+- **December 20.** Confirmed the old public route had expired. Starting the client
+  before the local resource caused discovery to fail with connection refused.
+  After starting the issuer and resource, restarting the client returned HTTP 200
+  from readiness. The client fetched protected-resource metadata at
+  `/.well-known/oauth-protected-resource/mcp` and issuer metadata successfully.
+  The tunnel-specific metadata path returned 404. Unauthenticated MCP initialization
+  returned 401 as expected. These checks establish client readiness only.
+
+### Where the hosted flow stopped
+
+The one-time synthetic login and consent page worked. After **Allow examples**,
+the browser reached ChatGPT's OAuth callback and returned to **Continue connecting
+app**. Retries produced the same result. Settings showed a disabled **Connect**
+button. A new chat requesting one synthetic market example returned no tool result.
+The issuer's Connections page reported no active demo connection.
+
+The only recorded request to `/token` on December 20 was an intentional empty
+POST from the Mac. It returned HTTP 400 and appeared in the issuer diagnostics.
+This confirms the Mac could reach the endpoint. It leaves ChatGPT's ability to
+reach it and the reason the exchange stopped unresolved.
+
+### Teardown and retry
+
+Verified the public route and test listeners were gone, stopped the tunnel client,
+removed the DGX staging directory and local credential file, and preserved the test
+chat. ChatGPT removed the temporary plugin. Platform confirmed tunnel deletion
+and marked the key revoked. The ordinary web readiness check returned HTTP 200.
+
+A retry requires fresh resources, a newly approved issuer window and a new
+registration using the exact callback and resource. Start the issuer and resource
+before the client. The adapter now ignores a single `ui_locales` display hint
+and serves discovery at the exact registered `/v1/mcp/<tunnel-id>` metadata
+suffix in addition to the existing discovery routes. Neither change proves
+that ChatGPT can complete the callback.
+
+The staging launcher reports fixed POST stage names and HTTP status only.
+After approval, expect `Pilot consent HTTP 303` and then `Pilot token HTTP 200`.
+Denial also returns 303. Check the consent decision and the active connection
+separately. A token 400 indicates a rejected request. With no token event,
+check the issuer listener and hosted forwarding before changing grant validation.
+Keep separate probes outside the observation window. Compare the hosted callback outcome with tunnel forwarding
+events and issuer request counts, without capturing codes, tokens or query strings.
+Keep issuer, audience, redirect and PKCE validation intact. Require an active
+grant and a successful authenticated synthetic tool call before claiming success.
+Then complete the [remaining hosted checks](MCP-SECURITY.md#next-hosted-check).
+
+## Hosted OAuth retry on December 20, 2026 ET
+
+**The callback and authenticated synthetic reads passed on `69710b5`.** The
+Mac passed 41 MCP tests and the three local tunnel exercises. The staged DGX
+copy passed the signed-out HTTPS exercise through tunnel-client v0.0.23 on
+ARM64. This run was separate from the earlier December 20 attempt.
+
+1. Use a private workspace-linked tunnel and a dedicated key with only Tunnels
+   Read and Use. Keep the reusable configuration separate from the short-lived
+   issuer. Run the synthetic pilot before starting the tunnel client. Verify
+   readiness and both discovery documents.
+2. In ChatGPT's custom MCP form select the tunnel and OAuth. Use the exact
+   callback displayed for the user-defined client. If the form was opened
+   before the client was ready, select **Retry discovery**. Preserve the
+   discovered token URL and authorization server base. This run used a public
+   browser authorization endpoint and ChatGPT-generated tunnel routes for
+   server-side requests. Do not paste those generated routes into another
+   registration. Recheck the client ID after discovery, which cleared it here.
+3. Use token authentication method `none`, S256 and the canonical tunnel
+   resource. This run selected all five synthetic scopes, with market read as
+   a base scope. Sign in with the one-time code and approve examples only.
+
+Sign-in and consent returned 303, the issuer returned 200 on token POSTs and
+Connections showed an active grant. The DGX logged a successful status call.
+ChatGPT returned demo mode, synthetic source, personalization false and no
+profile date. The market ranking was demo-2 then demo-1, with demo-5 missing
+dues. The acquisition benchmark was demo-4 and the downside savings were
+negative. The issuer logged both tool successes. The tunnel client still saw
+a 404 on the tunnel-specific metadata probe at api.openai.com, while the
+local resource-specific document and issuer metadata succeeded. The previous
+failure was not isolated to one cause.
+
+**Paired requests needed investigation.** Two paired requests prompted for
+reconnection despite an active grant. In each case two token POSTs succeeded
+close together and only one calculation completed before the prompt. The
+market comparison succeeded after reconnect and again as a single request.
+Token rotation invalidates the prior access token immediately. These observations
+suggest overlapping refreshes but do not prove their order relative to each
+tool request. After issuer-side disconnect, Connections showed no grant,
+the next token POST returned 400 and ChatGPT required reconnection.
+
+No household access or production deployment was tested. The owner requested
+retention of the plugin, private tunnel registration and restricted 30-day
+credential for retries. A saved registration is not a live issuer or grant.
+
+### Paired-call retry
+
+On December 20 the disconnected DGX test process was restarted within the
+existing window. A process-only experiment set the access lifetime to 600
+seconds. Some sign-in attempts failed before consent. A fresh one-time
+sign-in and approval in the ChatGPT tab succeeded. The interrupted status
+request needed a fresh submission. Both subsequent pairs completed without
+a reconnect prompt, with four corresponding successful calculations in
+the DGX log:
+
+- Status and acquisition comparison returned synthetic mode and benchmark
+  `demo-4`.
+- Market and acquisition comparisons returned `demo-2` then `demo-1`,
+  `demo-5` with missing dues and benchmark `demo-4`.
+
+The issuer showed no active grant after disconnect. No provider or household
+data was involved. The test did not time individual calls, isolate refresh
+ordering or cross the ten-minute expiry boundary. Repeat paired calls near
+refresh before claiming the race is resolved.
+
+The checked-in version confines the longer limit to the disposable pilot and
+also caps the reported lifetime at the remaining session time. No change to
+the five-minute default for other authorities, replay handling or immediate
+rotation invalidation. Test the final implementation locally with
+`make test-mcp` and `make smoke-tunnel`. For the next hosted check, use
+a fresh authorization request in a single tab. Complete the browser form
+within two minutes. Do not reload a failed sign-in POST or reuse a login
+file from an earlier process.
+
+**Verification and shutdown.** Revision `ade3937` passed 143 backend tests and
+42 MCP tests on the Mac, plus the local proxy, scoped socket and HTTPS pilot
+exercises. The isolated ARM64 DGX copy passed all 42 MCP tests after staging
+their shared `backend/tests/test_platform_context.py` fixture, and passed
+the HTTPS loopback exercise. The hosted pairs used the temporary process
+setting described above. The final deadline cap was tested locally and on
+DGX loopback, without another hosted login.
+
+At 14:46 UTC on December 20, 2026 the DGX reported no Funnel route on 10000,
+no listeners on 19443, 18765 or 19872, and HTTP 200 on web readiness.
+The restricted credential stays on the Mac outside Git. The private plugin
+and tunnel registration remain for retries. The DGX temporary directory may
+be cleared by the OS. Recreate the synthetic staging files if needed, verify
+the callback and registration, then reconnect with a fresh browser session.

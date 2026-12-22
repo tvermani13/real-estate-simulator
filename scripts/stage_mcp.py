@@ -26,6 +26,29 @@ def loopback(port):
         raise
 
 
+def trace_exchange(issuer):
+    """Report only fixed stage labels and response status, including pre-handler rejections."""
+    stages = {
+        ("POST", "/signin"): "sign-in",
+        ("POST", "/authorize"): "consent",
+        ("POST", "/token"): "token",
+    }
+
+    async def traced(scope, receive, send):
+        stage = stages.get((scope.get("method"), scope.get("path")))
+        if not stage:
+            return await issuer(scope, receive, send)
+
+        async def report(message):
+            if message["type"] == "http.response.start":
+                print(f"Pilot {stage} HTTP {message['status']}", flush=True)
+            await send(message)
+
+        await issuer(scope, receive, report)
+
+    return traced
+
+
 @asynccontextmanager
 async def serve(reg, issuer, resource, certificate, private_key, *, seconds=MAX_SECONDS):
     if any(sock.getsockname()[0] != HOST for sock in (issuer, resource)) or not certificate or not private_key:
@@ -45,7 +68,7 @@ async def serve(reg, issuer, resource, certificate, private_key, *, seconds=MAX_
             path.unlink(missing_ok=True)
 
         async with (
-            listener(pilot.issuer, issuer, certificate=certificate, private_key=private_key) as web,
+            listener(trace_exchange(pilot.issuer), issuer, certificate=certificate, private_key=private_key) as web,
             listener(pilot.resource, resource) as mcp,
         ):
             cleanup = asyncio.create_task(retire_code())

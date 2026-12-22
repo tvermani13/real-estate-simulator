@@ -113,19 +113,25 @@ def resource_routes(authority: GrantAuthority) -> list[Route]:
             "scopes_supported": sorted(SCOPES), "bearer_methods_supported": ["header"],
         })
 
-    return [
-        Route("/.well-known/oauth-protected-resource", resource),
-        Route("/.well-known/oauth-protected-resource/mcp", resource),
-    ]
+    paths = ["", "/mcp"]
+    # Startup discovery may use the public tunnel path before probing the local /mcp.
+    # Only add the exact registered path, never a wildcard or a Starlette template.
+    path = urlsplit(reg.resource).path
+    if re.fullmatch(r"/v1/mcp/[A-Za-z0-9_-]+", path):
+        paths.append(path)
+    return [Route("/.well-known/oauth-protected-resource" + suffix, resource) for suffix in paths]
 
 
 def authorization_parameters(request: Request) -> dict[str, str]:
     if len(request.url.query) > 4096:
         raise Denied
-    return parameters(request.url.query, {
+    params = parameters(request.url.query, {
         "response_type", "client_id", "redirect_uri", "scope", "resource",
-        "state", "code_challenge", "code_challenge_method",
+        "state", "code_challenge", "code_challenge_method", "ui_locales",
     })
+    # ChatGPT sends this optional display hint. Do not persist or reflect it.
+    params.pop("ui_locales", None)
+    return params
 
 
 def issuer_routes(authority: GrantAuthority, browser_owner, *, pilot=False) -> list[Route]:

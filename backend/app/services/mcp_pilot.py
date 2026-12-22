@@ -30,6 +30,18 @@ class SignInRequired(Exception):
     pass
 
 
+class _PilotAuthority(Authority):
+    """Only the disposable synthetic pilot uses a longer access lifetime."""
+
+    def __init__(self, registration, active_owner, *, clock, deadline):
+        super().__init__(registration, active_owner, clock=clock)
+        self.deadline = deadline
+
+    def _access_ttl(self, now: float) -> int:
+        # Reduce early refreshes during paired calls without accepting rotated credentials.
+        return min(600, int(self.deadline - now))
+
+
 class Pilot:
     def __init__(self, registration: Registration, code_hash: bytes, *, clock=time.monotonic, seconds=MAX_SECONDS):
         issuer = urlsplit(registration.issuer)
@@ -44,7 +56,7 @@ class Pilot:
         self.code = code_hash
         self.session = None
         self.pending = {}
-        auth = Authority(registration, self.active, clock=clock)
+        auth = _PilotAuthority(registration, self.active, clock=clock, deadline=self.deadline)
         self.resource = create_app(authority=auth)
         routes = issuer_routes(auth, self.owner, pilot=True)
         routes.append(Route("/signin", self.sign_in, methods=["POST"]))

@@ -181,6 +181,8 @@ async def consent_and_rotate(reg: Registration, *, cookies=None, upstream=None, 
             **common, "response_type": "code", "redirect_uri": reg.redirect_uri, "state": state,
             "scope": " ".join(sorted(scopes)), "code_challenge_method": "S256", "code_challenge": s256(verifier),
         }
+        if sign_in:
+            params["ui_locales"] = "en-US en"
         if upstream:
             wrong = await browser.get("/authorize", params={**params, "resource": upstream})
             if wrong.status_code != 400:
