@@ -8,10 +8,8 @@ Features: [`FEATURES.md`](FEATURES.md).
 
 ## Deployments
 
-| Target | What | Source | Status (2026-09-30) |
-| --- | --- | --- | --- |
-| Vercel | Public `/demo` SBLOC walkthrough | `frontend/`, commit `f5f9e41` | `https://real-estate-simulator-self.vercel.app/demo` returns 200 |
-| DGX `spark-1a8f` | Full authenticated stack (Caddy + Next.js + FastAPI + SQLite volume) | `~/projects/real-estate-simulator`, an rsync'd copy byte-identical to `5e536b0` (no `.git`) | Containers `hearthline-{gateway,frontend,backend}-1` healthy, image `0.2.0`, Caddy on `127.0.0.1:8083`. Tailnet: `https://spark-1a8f.tailcc2643.ts.net:8446` (restored 2026-09-30; `/`, `/api/ready`, `/api/health` return 200). `/demo` is Vercel-only because this copy predates it. |
+- The public Vercel demo uses `frontend/` and the documented [demo URL](https://real-estate-simulator-self.vercel.app/demo).
+- The authenticated DGX stack runs from the `~/projects/hearthline` Git checkout behind Caddy. Check the host inventory for the deployed revision. The rsync helper still defaults to the previous directory. Verify the destination and local changes before use.
 
 ## Local development
 
@@ -28,7 +26,7 @@ Container stack locally: `cp infra/.env.example infra/.env && make compose-build
 ## DGX tailnet access (restored 2026-09-30)
 
 `:8445` was reassigned to Life Orchestrator, so Hearthline moved to `:8446`.
-The owner ran this on `spark-1a8f` in `~/projects/real-estate-simulator`:
+Historical recovery steps on `spark-1a8f` follow. Check current backups before any rollback.
 
 1. Verified app backup (`/data/backups/hearthline-20260930T043130Z.db`).
 2. Backed up `infra/.env` to `infra/.env.bak-2026-09-30`.
@@ -56,7 +54,7 @@ From the Mac, on a verified commit:
 
 ```bash
 make verify
-scripts/deploy_dgx.sh          # takes a backup, rsyncs (no .git), builds ARM64 images, starts, checks readiness
+DGX_DIR=/home/tvermani13/projects/hearthline scripts/deploy_dgx.sh          # takes a backup, rsyncs (no .git), builds ARM64 images, starts, checks readiness
 ```
 
 `deploy_dgx.sh` preserves the remote `infra/.env` and Docker volumes. It
@@ -68,7 +66,7 @@ never deletes remote files; rsync runs without `--delete`.
 ```bash
 docker ps --filter name=hearthline
 curl -fsS http://127.0.0.1:8083/api/health && curl -fsS http://127.0.0.1:8083/api/ready
-cd ~/projects/real-estate-simulator && docker compose --env-file infra/.env -f infra/docker-compose.yml logs --tail 100 backend
+cd ~/projects/hearthline && docker compose --env-file infra/.env -f infra/docker-compose.yml logs --tail 100 backend
 docker compose --env-file infra/.env -f infra/docker-compose.yml --profile jobs run --rm backup
 ```
 
@@ -83,5 +81,4 @@ so the DGX runs in demo/fallback mode.
   (`!infra/.env.dgx.example`, after the `.env.*` rule) and it is tracked, because
   `deploy_dgx.sh` copies it to `infra/.env` on a fresh host. It names `:8446`.
   The real `infra/.env` and `backend/.env` stay ignored and are never rsynced.
-- Consider making the DGX copy a git checkout, or have `deploy_dgx.sh` write
-  the deployed commit to a `RELEASE` file, so drift is visible.
+- Record the source revision and verify the deployed files separately. The sync helper does not update Git metadata.

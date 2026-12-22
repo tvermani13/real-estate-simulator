@@ -1,8 +1,8 @@
-# Hearthline (`real-estate-simulator`) — Feature Catalog
+# Hearthline (`hearthline`) — Feature Catalog
 
 Last reviewed: 2026-09-28
 
-README: [`../README.md`](../README.md). Operator runbook: [`RUNBOOK.md`](RUNBOOK.md). Operations: [`operations.md`](operations.md). Original quant brief: [`../sbloc_dashboard_architecture.md`](../sbloc_dashboard_architecture.md).
+README: [`../README.md`](../README.md). Operator runbook: [`RUNBOOK.md`](RUNBOOK.md). Operations: [`operations.md`](operations.md). Original quant brief: [SBLOC requirements](archive/sbloc_dashboard_architecture.md).
 
 ## Purpose
 

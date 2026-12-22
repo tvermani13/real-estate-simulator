@@ -187,7 +187,7 @@ require a rescan. Searches default to scheduled scanning **disabled**.
 Native one-shot job:
 
 ```bash
-cd /workspace/real-estate-simulator
+cd /workspace/hearthline
 PYTHONPATH=backend .venv/bin/python -m app.jobs.scan_str_acquisitions
 ```
 
@@ -204,7 +204,7 @@ that installation; a timer invokes it daily:
 ```ini
 [Service]
 Type=oneshot
-WorkingDirectory=/path/to/real-estate-simulator
+WorkingDirectory=/path/to/hearthline
 ExecStart=/usr/bin/flock -n /run/lock/hearthline-str-scan.lock /usr/bin/docker compose --env-file infra/.env.example -f infra/docker-compose.yml --profile jobs run --rm scanner python -m app.jobs.scan_str_acquisitions
 ```
 

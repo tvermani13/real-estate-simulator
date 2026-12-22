@@ -1,5 +1,7 @@
 # SBLOC & Real Estate Investment Dashboard: System Architecture & Requirements
 
+Historical product brief. See the [feature catalog](../FEATURES.md) for implemented capabilities.
+
 ## 1. System Overview
 This document outlines the architecture, data models, and algorithmic requirements for a custom application designed to model the "Buy, Borrow, Die" strategy. The system evaluates the financial viability and risk of using a Securities-Backed Line of Credit (SBLOC) to fund real estate investments versus liquidating equities.
 

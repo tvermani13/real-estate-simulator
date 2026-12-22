@@ -106,8 +106,8 @@ walk. No feed is bundled with the plugin. Its example walk times remain syntheti
 ## Decision and baseline
 
 On December 14, 2026 ET, GitHub main and the local checkout matched
-[75c14e8](https://github.com/tvermani13/real-estate-simulator/commit/75c14e851d5035c2ec23e344d479da4031223534).
-[Verify](https://github.com/tvermani13/real-estate-simulator/actions/runs/49434727045) passed on that
+[75c14e8](https://github.com/tvermani13/hearthline/commit/75c14e851d5035c2ec23e344d479da4031223534).
+[Verify](https://github.com/tvermani13/hearthline/actions/runs/49434727045) passed on that
 baseline. PRs 4–8 were merged and no PRs were open. Read-only DGX checks found the same checkout
 revision and matching aggregate hashes of the running backend's Python source and the local app.
 The frontend image contents were not compared.

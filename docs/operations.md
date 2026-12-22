@@ -68,10 +68,10 @@ The initial deployment syncs the current reviewed worktree, builds the ARM64
 images on the DGX, starts the stack, and verifies readiness:
 
 ```bash
-scripts/deploy_dgx.sh
+DGX_DIR=/home/tvermani13/projects/hearthline scripts/deploy_dgx.sh
 ```
 
-The script creates `/home/tvermani13/projects/real-estate-simulator`, preserves
+The explicit destination overrides the legacy script default. The script preserves
 remote ignored configuration and persistent Docker data, and initializes
 `infra/.env` from `infra/.env.dgx.example` only when it does not already exist.
 It never copies local API credentials.
@@ -257,7 +257,7 @@ Protect the command with `flock` so scheduler invocations cannot overlap:
 ```ini
 [Service]
 Type=oneshot
-WorkingDirectory=/path/to/real-estate-simulator
+WorkingDirectory=/path/to/hearthline
 ExecStart=/usr/bin/flock -n /run/lock/hearthline-scan.lock /usr/bin/docker compose --env-file infra/.env.example -f infra/docker-compose.yml --profile jobs run --rm scanner
 ```
 
