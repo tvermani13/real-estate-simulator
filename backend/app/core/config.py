@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     platform_context: str = "off"
     platform_origin: str = ""  # the one origin the edge serves, e.g. https://hearthline.example.ts.net
     platform_jwks_url: str = "http://127.0.0.1:9190/.well-known/platform-jwks.json"
+    platform_portal_url: str = ""
     # Set to False after personal-mode cutover to retire local password/cookie auth cleanly.
     legacy_login_enabled: bool = True
 

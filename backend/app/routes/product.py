@@ -6,7 +6,11 @@ from datetime import timedelta
 from typing import Annotated
 from uuid import uuid4
 
+from urllib.parse import urlsplit
+
 from fastapi import APIRouter, Cookie, HTTPException, Response, status
+
+from app.core import platform
 
 from app.core.auth import (
     CurrentPrincipal,
@@ -123,6 +127,32 @@ def logout(
     revoke_session(session_cookie, response)
     response.status_code = 204
     return response
+
+
+def _safe_portal_url() -> str | None:
+    raw = (settings.platform_portal_url or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = urlsplit(raw)
+        host = (parsed.hostname or "").lower()
+        if parsed.username or parsed.password or not host:
+            return None
+        if parsed.scheme == "https" or (parsed.scheme == "http" and host in ("127.0.0.1", "localhost", "::1")):
+            return raw.rstrip("/")
+    except ValueError:
+        return None
+    return None
+
+
+@router.get("/auth/config")
+def auth_config(response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "legacy_login_enabled": settings.legacy_login_enabled,
+        "platform_context": platform.enabled(),
+        "portal_url": _safe_portal_url(),
+    }
 
 
 @router.get("/auth/me", response_model=AuthResponse)

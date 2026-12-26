@@ -63,6 +63,8 @@ function Badge({
 
 export default function Home() {
   const [sessionUser, setSessionUser] = useState<User | null | undefined>(undefined);
+  const [authConfig, setAuthConfig] = useState<{ legacy_login_enabled: boolean; platform_context: boolean; portal_url: string | null } | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<Workspace>("overview");
   const [macro, setMacro] = useState<MacroResponse | null>(null);
   const [macroErr, setMacroErr] = useState<string | null>(null);
@@ -119,12 +121,18 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    api.me()
-      .then((result) => setSessionUser({ ...result.user, sign_in: result.sign_in ?? "legacy", workspace_id: result.workspace_id ?? null }))
-      .catch((caught: unknown) => {
-        if (caught instanceof ApiError && caught.status === 401) setSessionUser(null);
-        else setSessionUser(null);
-      });
+    Promise.allSettled([api.me(), api.authConfig()]).then(([meRes, cfgRes]) => {
+      if (cfgRes.status === "fulfilled") setAuthConfig(cfgRes.value);
+      if (meRes.status === "fulfilled") {
+        const result = meRes.value;
+        setAuthError(null);
+        setSessionUser({ ...result.user, sign_in: result.sign_in ?? "legacy", workspace_id: result.workspace_id ?? null });
+      } else {
+        const caught = meRes.reason;
+        setAuthError(caught instanceof ApiError ? caught.message : "Unable to verify your session.");
+        setSessionUser(null);
+      }
+    });
   }, []);
 
   // A platform person can switch workspace elsewhere in the portal. Coming back to this page (tab or window focus, or
@@ -324,7 +332,40 @@ export default function Home() {
   }, [a, downPayment, portfolioValue, purchasePrice, loanAmount, baseAnnualRate, rent, opex, muAnnual, appreciation]);
 
   if (sessionUser === undefined) return <main className="min-h-screen bg-[#f7f8f5]"><LoadingBlock label="Opening your workspace…" /></main>;
-  if (sessionUser === null) return <AuthScreen onAuthenticated={setSessionUser} />;
+  if (sessionUser === null) {
+    if (authConfig && !authConfig.legacy_login_enabled) {
+      return (
+        <main className="flex min-h-screen items-center justify-center bg-[#eef1ec] p-6">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#2d6a4f]">Hearthline</p>
+            <h1 className="mt-2 text-2xl font-semibold text-slate-950">Platform sign-in required</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              {authError || "Local Hearthline sign-in has been retired. Sign in through the shared Platform Portal."}
+            </p>
+            <div className="mt-6 flex flex-col gap-3">
+              {authConfig.portal_url ? (
+                <a
+                  href={authConfig.portal_url}
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-[#12372a] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0d2b21]"
+                >
+                  Open Platform Portal
+                </a>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Retry session check
+              </button>
+            </div>
+          </div>
+        </main>
+      );
+    }
+    return <AuthScreen onAuthenticated={setSessionUser} />;
+  }
   if (workspace === "overview") return <div className="min-h-screen bg-[#f7f8f5]"><AppHeader user={sessionUser} active={workspace} onNavigate={setWorkspace} onLogout={() => void logout()} /><OverviewWorkspace onNavigate={setWorkspace} /></div>;
   if (workspace === "profile") return <div className="min-h-screen bg-[#f7f8f5]"><AppHeader user={sessionUser} active={workspace} onNavigate={setWorkspace} onLogout={() => void logout()} /><ProfileWorkspace /></div>;
   if (workspace === "str") return <div className="min-h-screen bg-[#f7f8f5]"><AppHeader user={sessionUser} active={workspace} onNavigate={setWorkspace} onLogout={() => void logout()} /><ShortStayWorkspace signIn={sessionUser.sign_in} /></div>;

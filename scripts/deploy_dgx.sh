@@ -19,7 +19,9 @@ active_files=$(ssh "${SSH_ARGS[@]}" "$DGX_SSH" \
   "cd '$DGX_DIR' 2>/dev/null || exit 0; docker ps -a --filter label=com.docker.compose.project=hearthline --format '{{.State}} {{.Label \"com.docker.compose.service\"}} {{.Label \"com.docker.compose.project.config_files\"}}'")
 compose="docker compose --env-file infra/.env -f infra/docker-compose.yml"
 targets="backend frontend"
-if [[ "$active_files" == *docker-compose.markethub.yml* ]]; then
+if [[ "$active_files" == *docker-compose.platform.yml* ]]; then
+  compose+=" -f infra/docker-compose.platform.yml"
+elif [[ "$active_files" == *docker-compose.markethub.yml* ]]; then
   compose+=" -f infra/docker-compose.markethub.yml"
 fi
 # Stopped services may be an intentional disconnect. Neither a stale label nor
@@ -33,7 +35,7 @@ active_mcp() {
       for (i = 1; i <= n; i++) {
         sub(/^.*\//, "", files[i])
         if (files[i] == "docker-compose.mcp.yml") enabled = 1
-        else if (files[i] != "docker-compose.yml" && files[i] != "docker-compose.markethub.yml") unknown = 1
+        else if (files[i] != "docker-compose.yml" && files[i] != "docker-compose.markethub.yml" && files[i] != "docker-compose.platform.yml") unknown = 1
       }
     }
     END { exit !(enabled && !unknown) }

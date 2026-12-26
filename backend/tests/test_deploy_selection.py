@@ -46,3 +46,14 @@ class OverlaySelectionTests(unittest.TestCase):
                     self.assertEqual("docker-compose.markethub.yml" in line, market)
                     self.assertEqual("docker-compose.mcp.yml" in line, tunnel)
                 self.assertEqual(any("build backend frontend mcp mcp-tunnel" in line for line in compose), tunnel)
+
+            # Platform overlay is preserved and mutually exclusive with markethub.
+            trace = root / "calls-platform"
+            files = "running backend docker-compose.yml,docker-compose.platform.yml"
+            env = {"PATH": f"{directory}:/usr/bin:/bin", "TRACE": str(trace), "ACTIVE": files}
+            subprocess.run(["/bin/bash", str(deploy)], env=env, check=True, capture_output=True)
+            compose = [line for line in trace.read_text().splitlines() if "docker compose --env-file" in line]
+            self.assertEqual(len(compose), 4)
+            for line in compose:
+                self.assertIn("docker-compose.platform.yml", line)
+                self.assertNotIn("docker-compose.markethub.yml", line)

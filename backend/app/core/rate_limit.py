@@ -80,12 +80,26 @@ def _matching_rule(request: Request) -> RateLimitRule | None:
     )
 
 
+_LOOPBACK_IPS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
 def _client_key(request: Request) -> str:
+    host = request.client.host if request.client else "unknown"
     if settings.rate_limit_trust_proxy_headers:
+        # Prefer the client address already resolved right-to-left by Uvicorn's
+        # --proxy-headers --forwarded-allow-ips when non-loopback; otherwise pick
+        # the rightmost non-loopback hop from X-Forwarded-For (never leftmost spoofable).
+        if host not in _LOOPBACK_IPS and host != "unknown":
+            return host
         forwarded = request.headers.get("x-forwarded-for", "")
         if forwarded:
-            return forwarded.split(",", 1)[0].strip()
-    return request.client.host if request.client else "unknown"
+            hops = [part.strip() for part in forwarded.split(",") if part.strip()]
+            for hop in reversed(hops):
+                if hop not in _LOOPBACK_IPS:
+                    return hop
+            if hops:
+                return hops[-1]
+    return host
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

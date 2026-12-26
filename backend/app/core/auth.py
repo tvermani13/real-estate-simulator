@@ -143,6 +143,11 @@ def current_user(
     authorization: Annotated[str | None, Header()] = None,
     session_cookie: Annotated[str | None, Cookie(alias=settings.session_cookie_name)] = None,
 ) -> dict[str, str]:
+    if not settings.legacy_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platform sign-in required",
+        )
     token = _bearer_token(authorization) or session_cookie
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
@@ -204,8 +209,13 @@ def current_principal(request: Request) -> Principal:
 
 def legacy_only(request: Request) -> None:
     """Sign-in, registration and sign-out belong to the legacy world; a platform request never uses them."""
-    if platform.carries_context(request.headers) or not settings.legacy_login_enabled:
+    if platform.carries_context(request.headers):
         raise PlatformContextDenied(Decision(False, 403, "context_not_accepted"))
+    if not settings.legacy_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Legacy sign-in is disabled",
+        )
 
 
 CurrentPrincipal = Annotated[Principal, Depends(current_principal)]
