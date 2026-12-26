@@ -1,0 +1,40 @@
+{
+	admin off
+	auto_https off
+}
+
+127.0.0.1:8083 {
+	encode zstd gzip
+
+	request_body {
+		max_size 1MB
+	}
+
+	@api path /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:8180 {
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3180 {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 30s
+			}
+		}
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+}

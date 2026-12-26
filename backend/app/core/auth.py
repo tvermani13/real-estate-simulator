@@ -190,6 +190,11 @@ def current_principal(request: Request) -> Principal:
         if denial is not None:
             raise PlatformContextDenied(denial)
         return Principal(scope=Scope.platform(identity.workspace_id, identity.owner_sub))  # type: ignore[union-attr]
+    if not settings.legacy_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platform sign-in required",
+        )
     user = current_user(
         authorization=request.headers.get("authorization"),
         session_cookie=request.cookies.get(settings.session_cookie_name),
@@ -199,7 +204,7 @@ def current_principal(request: Request) -> Principal:
 
 def legacy_only(request: Request) -> None:
     """Sign-in, registration and sign-out belong to the legacy world; a platform request never uses them."""
-    if platform.carries_context(request.headers):
+    if platform.carries_context(request.headers) or not settings.legacy_login_enabled:
         raise PlatformContextDenied(Decision(False, 403, "context_not_accepted"))
 
 

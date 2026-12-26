@@ -1,0 +1,61 @@
+# Personal-mode Compose overlay for running Hearthline behind platform-edge
+# on Linux DGX Spark (docs/PLATFORM_SIGN_IN.md).
+#
+# Uses host networking with explicit 127.0.0.1 binds so the backend container
+# reaches platform-edge JWKS (127.0.0.1:9190), Market Hub (127.0.0.1:4010), and
+# Smart Vault snapshot bridge (127.0.0.1:3001) strictly over loopback with
+# --workers 1 and trusted loopback proxy headers.
+#
+# Usage:
+#   docker compose --env-file infra/.env \
+#     -f infra/docker-compose.yml -f infra/docker-compose.platform.yml \
+#     up -d --build
+services:
+  backend:
+    network_mode: host
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8180",
+        "--workers",
+        "1",
+        "--proxy-headers",
+        "--forwarded-allow-ips=127.0.0.1",
+      ]
+    environment:
+      PLATFORM_CONTEXT: ${PLATFORM_CONTEXT:-on}
+      PLATFORM_ORIGIN: ${PLATFORM_ORIGIN:?Set PLATFORM_ORIGIN to https://<hearthline>.ts.net}
+      PLATFORM_JWKS_URL: ${PLATFORM_JWKS_URL:-http://127.0.0.1:9190/.well-known/platform-jwks.json}
+      LEGACY_LOGIN_ENABLED: ${LEGACY_LOGIN_ENABLED:-false}
+      MARKET_HUB_URL: ${MARKET_HUB_URL:-http://127.0.0.1:4010}
+      CORS_ALLOW_ORIGINS: ${PLATFORM_ORIGIN}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/api/ready', timeout=3)"
+
+  frontend:
+    network_mode: host
+    environment:
+      HOSTNAME: 127.0.0.1
+      PORT: "3180"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3180').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+
+  gateway:
+    network_mode: host
+    ports: !reset []
+    volumes: !override
+      - ./Caddyfile.platform:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/api/health"]
