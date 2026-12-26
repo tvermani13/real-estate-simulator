@@ -1,0 +1,78 @@
+# Personal-mode Compose overlay for running Hearthline behind platform-edge
+# on Linux DGX Spark (docs/PLATFORM_SIGN_IN.md).
+#
+# Requirements:
+# - Docker Compose >= 2.24 (uses !reset / !override YAML tags).
+# - Mutually exclusive with infra/docker-compose.markethub.yml (uses host
+#   networking instead of Docker bridge networks; reaches Market Hub directly
+#   at http://127.0.0.1:4010 and Smart Vault at http://127.0.0.1:3001).
+#
+# Usage:
+#   docker compose --env-file infra/.env \
+#     -f infra/docker-compose.yml -f infra/docker-compose.platform.yml \
+#     up -d --build
+services:
+  backend:
+    network_mode: host
+    expose: !reset []
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8180",
+        "--workers",
+        "1",
+        "--proxy-headers",
+        "--forwarded-allow-ips=127.0.0.1",
+      ]
+    environment:
+      PLATFORM_CONTEXT: ${PLATFORM_CONTEXT:-on}
+      PLATFORM_ORIGIN: ${PLATFORM_ORIGIN:?Set PLATFORM_ORIGIN to https://<hearthline>.ts.net}
+      PLATFORM_JWKS_URL: ${PLATFORM_JWKS_URL:-http://127.0.0.1:9190/.well-known/platform-jwks.json}
+      PLATFORM_PORTAL_URL: ${PLATFORM_PORTAL_URL:-}
+      LEGACY_LOGIN_ENABLED: ${LEGACY_LOGIN_ENABLED:-false}
+      REGISTRATION_ENABLED: "false"
+      SESSION_COOKIE_SECURE: "true"
+      MARKET_HUB_URL: ${MARKET_HUB_URL:-http://127.0.0.1:4010}
+      CORS_ALLOW_ORIGINS: ${PLATFORM_ORIGIN}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/api/ready', timeout=3)"
+
+  frontend:
+    network_mode: host
+    expose: !reset []
+    environment:
+      HOSTNAME: 127.0.0.1
+      PORT: "3180"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3180').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+
+  gateway:
+    network_mode: host
+    ports: !reset []
+    cap_add: !reset []
+    environment:
+      HEARTHLINE_PORT: ${HEARTHLINE_PORT:-8083}
+    volumes: !override
+      - ./Caddyfile.platform:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${HEARTHLINE_PORT:-8083}/api/health"]
+
+  scanner:
+    network_mode: host
+    environment:
+      MARKET_HUB_URL: ${MARKET_HUB_URL:-http://127.0.0.1:4010}
+
+  backup:
+    network_mode: none

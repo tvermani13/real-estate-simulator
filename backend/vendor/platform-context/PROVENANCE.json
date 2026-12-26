@@ -2,17 +2,18 @@
   "package": "platform-context",
   "version": "1.0.0",
   "file": "platform_context-1.0.0-py3-none-any.whl",
-  "sha256": "cc20de8b167204fd9b261e314075c68d1cc395df2bfdbf8ca5ea975c7b2fa476",
+  "sha256": "3fe20dbf6d000f4af6967cdc4329d929faf0a077bb6213020bd978adaeb34a6a",
   "platformRepository": "tvermani13/platform",
-  "platformCommit": "2a43652ac0575e636dd3b0665404f90a5ad2d481",
-  "contract": "platform-context/v1 (the wheel also parses v2; Hearthline pins v1)",
+  "platformCommit": "ee5420934ee60d3f4ebcbbb3b41f3a719b181ad0",
+  "contract": "platform-context/v1 (the wheel also parses v2 and v3; Hearthline pins v1)",
   "build": "git archive adapters/python at the platform commit; delete any tracked build/ and *.egg-info; pip wheel --no-deps . (Python 3.11); every packaged file compared with the committed source",
   "sourceSha256": {
-    "platform_context/__init__.py": "e403a73b2a3b2a1190c50d6aa658af6a1b59c1b714d0ca304f7f3b18fd9d5ad4",
-    "platform_context/claims.py": "d88fc0fcac27da3346fe55c8b58545503e5c7f2ad5750b70148f94443c79ea03",
-    "platform_context/decide.py": "06ca7f4c93de75e0f9fe392724957ff77391c592291a311e1d7c381f5002faef",
+    "platform_context/__init__.py": "a4b5abf92d484cafa439eaf89326708874217d8a7ced530a6e1fe395051f6afb",
+    "platform_context/claims.py": "aa9ea8842cc0a214a10b89c927a73c3b6a3b01f9e847f924649576d911d24510",
+    "platform_context/decide.py": "3c5007b0fdaf1ad87a146cd8ee0e9c38f61b803ce77d3c34a3b26ca31195218d",
+    "platform_context/exchange.py": "1cd66eaebe277f32d6f4c101dc0052ec37e5a94e0034ed48cf1a30e68742aec8",
     "platform_context/fastapi.py": "972e367b19981a1df2bf268ef519c6a5300ee1ddb1af8ff659401716a71e70f1",
-    "platform_context/verifier.py": "980ea33221fe86dbbf510160180b251019bab928edbf0891b4dda601f50e0763"
+    "platform_context/verifier.py": "a2cb069fadcd3ccb1950a93afebf907c7ea92604c11599a431a06029b2876e00"
   },
   "requires": {
     "cryptography": ">=44"

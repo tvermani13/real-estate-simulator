@@ -387,6 +387,7 @@ export const api = {
   saveStrScenario:(body:{name:string;deal:StrDeal})=>apiFetch<StrScenario>("/api/str/scenarios",{method:"POST",body:JSON.stringify(body)}),
   updateStrScenario:(id:string,body:{name:string;deal:StrDeal})=>apiFetch<StrScenario>(`/api/str/scenarios/${id}`,{method:"PUT",body:JSON.stringify(body)}),
   deleteStrScenario:(id:string)=>apiFetch<void>(`/api/str/scenarios/${id}`,{method:"DELETE"}),
+  authConfig: () => apiFetch<{ legacy_login_enabled: boolean; platform_context: boolean; portal_url: string | null }>("/api/auth/config", { method: "GET" }),
   me: () => apiFetch<{ user: User; sign_in?: "legacy" | "platform"; workspace_id?: string | null }>("/api/auth/me", { method: "GET" }),
   login: (body: { email: string; password: string }) =>
     apiFetch<{ user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify(body) }),
